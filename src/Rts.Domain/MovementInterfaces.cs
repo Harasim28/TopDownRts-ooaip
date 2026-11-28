@@ -151,6 +151,13 @@ public interface IFleetMovementService
     /// <summary>Остаток топлива в [0..FuelCapacity].</summary>
     double FuelOf(MoveKey key);
 
+    /// <summary>
+    /// Дозаправка (снабженец supply): прибавить топливо, зажим по FuelCapacity сверху.
+    /// В контракте, чтобы внешняя реализация движения обладала той же способностью,
+    /// что и штатная, — сессия зовёт её через интерфейс, а не через конкретный класс.
+    /// </summary>
+    void AddFuel(MoveKey key, double amount);
+
     /// <summary>Едет ли корабль (путь непустой и последняя точка не достигнута).</summary>
     bool IsMoving(MoveKey key);
 }

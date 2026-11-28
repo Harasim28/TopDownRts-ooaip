@@ -33,9 +33,11 @@ public sealed class GameSessionService : IGameSession
     private readonly IFleetMovementService _movement;
     private readonly IBaseMap _map;
     private readonly GameSessionTuning _tuning;
-    private readonly IPolicyRatingRepository? _policyRatings; // подключённая политика рейтинга; null — плоская схема
+    // Репозиторий рейтинговой политики; null — плоская схема. Владелец хранилища — точка сборки:
+    // подготовленный внешний репозиторий разделяется между сессиями (результаты накапливаются),
+    // а формула (IRatingPolicy) и способ хранения независимы — смена политики хранилище не навязывает.
+    private readonly IPolicyRatingRepository? _policyRatings;
     private readonly IClassRolesPolicy? _classRoles;          // спец-роли классов; null — дефолт выключено
-    private readonly FleetMovementService _movementService;   // тот же сервис движения — дозаправка supply
     private readonly MovementConfig _movementConfig;          // числа движения (бак — в снапшоте аур)
     private readonly List<Lane> _lanes = new();
     private readonly Dictionary<MoveKey, (ShipUnit Ship, PlayerId Player)> _spawned = new();
@@ -55,7 +57,9 @@ public sealed class GameSessionService : IGameSession
         IDomainFactory? factory = null,
         IRatingPolicy? ratingPolicy = null,
         IClassRolesPolicy? classRoles = null,
-        DamageFalloffConfig? damageFalloff = null)
+        DamageFalloffConfig? damageFalloff = null,
+        IPolicyRatingRepository? policyRatings = null,
+        IFleetMovementService? movementService = null)
     {
         Room = room;
         Rules = rules ?? throw new ArgumentNullException(nameof(rules));
@@ -63,9 +67,12 @@ public sealed class GameSessionService : IGameSession
         balance ??= new BalanceConfig();
         factory ??= new InMemoryDomainFactory();
         _classRoles = classRoles; // спец-роли; null — дефолт выключено
-        _policyRatings = ratingPolicy is null
-            ? null // дефолт: плоская схема «как есть» (±points из IRatingRepository)
-            : new EloRatingRepository(ratingPolicy);
+        // Внешний репозиторий — приоритет: сессия не создаёт приватное хранилище, а использует
+        // подготовленное точкой сборки (одно на несколько сессий — накопление результатов).
+        _policyRatings = policyRatings
+            ?? (ratingPolicy is null
+                ? null // дефолт: плоская схема «как есть» (±points из IRatingRepository)
+                : new EloRatingRepository(ratingPolicy));
 
         // дефолт-сплит по порядку: первые двое — команда A, вторые двое — команда B (не подтверждено)
         if (participants is null || participants.Count != 4)
@@ -87,33 +94,29 @@ public sealed class GameSessionService : IGameSession
 
         Lobby = factory.CreateLobby(balance);
         Ratings = _policyRatings ?? factory.CreateRating(balance); // политика? хранилище политики : плоская схема
-        _combat = factory.CreateCombat(balance);
+        var movementConfig = movement ?? MovementConfig.Default();
+        _movementConfig = movementConfig;
+        // Внешнее движение — приоритет: точка сборки обеспечивает общее состояние кораблей
+        // для движения и дозаправки (один сервис на сессию, возможно внешний).
+        _movement = movementService ?? new FleetMovementService(movementConfig);
+        _map = new BattleMap(movementConfig);
+
+        // Точка сборки получает полный набор политик урона выстрела.
+        var shotModifiers = new List<IShotDamageModifier>();
+        if (classRoles is IShotDamageModifier evasion)
+        {
+            shotModifiers.Add(evasion);
+        }
+
+        if (damageFalloff is not null)
+        {
+            shotModifiers.Add(new DamageFalloffPolicy(_movement.PositionOf, _tuning.WeaponRange, damageFalloff));
+        }
+
+        _combat = factory.CreateCombat(balance, AggregateShotModifier.Combine(shotModifiers));
         var fleets = factory.CreateFleetRegistry(balance);
         _orchestrator = factory.CreateOrchestrator(Lobby, fleets, _combat);
         _bases = new BaseControlService(Rules);
-
-        var movementConfig = movement ?? MovementConfig.Default();
-        _movementConfig = movementConfig;
-        _movement = _movementService = new FleetMovementService(movementConfig);
-        _map = new BattleMap(movementConfig);
-
-        // политики урона выстрела (аддитивно): уклонение scout (спец-роли) и P11-спад от дистанции;
-        // ни одной — прежнее поведение целиком
-        if (_combat is ICombatShotTuning tunable)
-        {
-            var shotModifiers = new List<IShotDamageModifier>();
-            if (classRoles is IShotDamageModifier evasion)
-            {
-                shotModifiers.Add(evasion);
-            }
-
-            if (damageFalloff is not null)
-            {
-                shotModifiers.Add(new DamageFalloffPolicy(_movementService.PositionOf, _tuning.WeaponRange, damageFalloff));
-            }
-
-            tunable.SetShotModifier(AggregateShotModifier.Combine(shotModifiers));
-        }
 
         // дефолт-спаривание крест-накрест: очередь лобби соберёт пары A(0)↔B(0), A(1)↔B(1)
         _lanes.Add(BuildLane(TeamAPlayers[0], TeamBPlayers[0]));
@@ -132,12 +135,14 @@ public sealed class GameSessionService : IGameSession
         IDomainFactory? factory = null,
         IRatingPolicy? ratingPolicy = null,
         IClassRolesPolicy? classRoles = null,
-        DamageFalloffConfig? damageFalloff = null)
+        DamageFalloffConfig? damageFalloff = null,
+        IPolicyRatingRepository? policyRatings = null,
+        IFleetMovementService? movementService = null)
     {
         ArgumentNullException.ThrowIfNull(rooms);
         var snapshot = rooms.TryGetRoom(room)
             ?? throw new InvalidOperationException($"Комната {room.Value} не найдена");
-        return new GameSessionService(room, snapshot.Participants, rules, balance, movement, tuning, factory, ratingPolicy, classRoles, damageFalloff);
+        return new GameSessionService(room, snapshot.Participants, rules, balance, movement, tuning, factory, ratingPolicy, classRoles, damageFalloff, policyRatings, movementService);
     }
 
     public RoomId Room { get; }
@@ -288,7 +293,7 @@ public sealed class GameSessionService : IGameSession
 
             if (delta.FuelAdded > 0)
             {
-                _movementService.AddFuel(key, delta.FuelAdded); // сверх регена, не выше бака
+                _movement.AddFuel(key, delta.FuelAdded); // сверх регена, не выше бака
             }
         }
     }
@@ -368,13 +373,18 @@ public sealed class GameSessionService : IGameSession
 
     private void TickLane(Lane lane)
     {
-        var battle = lane.Battle!;
+        if (lane.Battle is null)
+        {
+            return; // пара ещё не стартовала
+        }
+
+        var battle = lane.Battle;
         if (battle.IsOver || !AnySideInRange(lane))
         {
             return; // триггер дальности: вне WeaponRange такт боя пуст
         }
 
-        _combat.Tick(battle);
+        lane.Battle = _combat.Tick(battle).Battle;
     }
 
     private bool AnySideInRange(Lane lane)

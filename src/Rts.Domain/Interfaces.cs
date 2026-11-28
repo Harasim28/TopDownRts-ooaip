@@ -190,7 +190,11 @@ public interface ICombatService
 {
     Battle Start(MatchId match, Fleet teamA, Fleet teamB);
 
-    /// <summary>Один тик: живые корабли команды A наносят урон команде B и наоборот.</summary>
+    /// <summary>
+    /// Один тик: живые корабли команды A наносят урон команде B и наоборот.
+    /// Возвращаемый результат несёт состояние боя после тика; вызывающий обязан использовать
+    /// это состояние, а не полагаться на побочный эффект реализации.
+    /// </summary>
     BattleTickResult Tick(Battle battle);
 }
 
@@ -262,6 +266,9 @@ public interface IDomainFactory
     IFleetRegistry CreateFleetRegistry();
     IFleetRegistry CreateFleetRegistry(BalanceConfig config); // реестр, ограниченный капой из конфига
     ICombatService CreateCombat(BalanceConfig config);
+    /// <summary>Собрать бой с модификатором урона выстрела. Возвращённый сервис ОБЯЗАН применять переданный модификатор;
+    /// реализация, не поддерживающая настройку выстрела, обязана бросить NotSupportedException на этапе сборки.</summary>
+    ICombatService CreateCombat(BalanceConfig config, IShotDamageModifier? shotModifier);
     IRatingRepository CreateRating(BalanceConfig config);
     IMatchOrchestrator CreateOrchestrator(IMatchmakingService lobby, IFleetRegistry fleets, ICombatService combat);
 }

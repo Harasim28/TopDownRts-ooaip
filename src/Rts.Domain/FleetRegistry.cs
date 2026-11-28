@@ -29,7 +29,7 @@ public class FleetRegistry : IFleetRegistry
                 $"Состав флота стоит {cost} очков закупа; капа на игрока {_config.PurchaseCapPoints} превышена");
         }
 
-        _fleets[key] = new Fleet(player, _fleets.TryGetValue(key, out var old) ? old.Team : new Team(0), ships);
+        _fleets[key] = new Fleet(player, _fleets.TryGetValue(key, out var old) ? old.Team : new Team(0), ships.ToArray());
         _confirmed.Remove(key); // новая правка состава требует повторного подтверждения
     }
 

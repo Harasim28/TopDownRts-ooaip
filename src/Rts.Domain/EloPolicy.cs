@@ -119,6 +119,8 @@ public sealed class EloRatingRepository : IPolicyRatingRepository
     {
         ArgumentNullException.ThrowIfNull(outcome);
         var updated = Apply(new RatingGameResult([outcome.Winner], [outcome.Loser], RatingGameWinner.TeamA));
-        return (updated[0], updated[1]);
+        var winner = updated.Single(rating => rating.Player == outcome.Winner);
+        var loser = updated.Single(rating => rating.Player == outcome.Loser);
+        return (winner, loser);
     }
 }

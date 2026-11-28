@@ -11,6 +11,17 @@ public class InMemoryDomainFactory : IDomainFactory
 
     public ICombatService CreateCombat(BalanceConfig config) => new CombatService(config);
 
+    public ICombatService CreateCombat(BalanceConfig config, IShotDamageModifier? shotModifier)
+    {
+        var combat = new CombatService(config);
+        if (shotModifier is not null)
+        {
+            combat.SetShotModifier(shotModifier);
+        }
+
+        return combat;
+    }
+
     public IRatingRepository CreateRating(BalanceConfig config) => new RatingRepository(config);
 
     public IMatchOrchestrator CreateOrchestrator(IMatchmakingService lobby, IFleetRegistry fleets, ICombatService combat) =>
