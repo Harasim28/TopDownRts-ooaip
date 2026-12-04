@@ -1,0 +1,45 @@
+{
+  "mode": {
+    "type": "BaseControl",
+    "holdAllBasesMinutes": 10,
+    "victoryScoreThreshold": 600,
+    "ownBaseScorePerMinute": 30,
+    "centralBaseScorePerMinute": 60,
+    "enemyBaseScorePerMinute": 30,
+    "captureSeconds": 20
+  },
+  "movement": {
+    "mapWidth": 2000,
+    "mapHeight": 2000,
+    "baseZoneRadius": 150,
+    "baseSpeedUnitsPerSecond": 100,
+    "basePoints": {
+      "homeA": [400, 1000],
+      "central": [1000, 1000],
+      "homeB": [1600, 1000]
+    },
+    "classSpeedMultipliers": {
+      "scout": 1.8,
+      "light": 1.4,
+      "medium": 1.0,
+      "heavy": 0.7,
+      "support": 1.0,
+      "supply": 0.9
+    },
+    "unknownClassSpeedMultiplier": 1.0,
+    "afterburnerSpeedMultiplier": 2.0,
+    "afterburnerFuelPerSecond": 10,
+    "fuelCapacity": 100,
+    "fuelRegenPerSecond": 2
+  },
+  "rating": {
+    "startRating": 0,
+    "d": 400,
+    "noviceK": 40,
+    "normalK": 20,
+    "masterK": 10,
+    "noviceGamesThreshold": 30,
+    "masterRatingThreshold": 2400,
+    "drawScore": 0.5
+  }
+}
