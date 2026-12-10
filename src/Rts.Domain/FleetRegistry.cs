@@ -46,8 +46,15 @@ public class FleetRegistry : IFleetRegistry
 
     public bool IsConfirmed(MatchId match, PlayerId player) => _confirmed.Contains((match, player));
 
+    /// <summary>
+    /// Подтверждённый состав выдаётся КОПИЕЙ списка кораблей: приведение Ships к массиву и правка
+    /// его элементов не должна задевать состав, хранящийся в реестре (ShipUnit сам по себе
+    /// неизменяем из публичного API, поэтому вектор — только подмена элементов коллекции).
+    /// </summary>
     public Fleet? TryGetFleet(MatchId match, PlayerId player) =>
-        _fleets.TryGetValue((match, player), out var fleet) ? fleet : null;
+        _fleets.TryGetValue((match, player), out var fleet)
+            ? new Fleet(fleet.Owner, fleet.Team, fleet.Ships.ToArray())
+            : null;
 
     /// <summary>Профиль класса: известный — из спецификации конфига, неизвестный (старые составы) — дефолтный.</summary>
     private ShipClassProfile ProfileFor(string @class) =>

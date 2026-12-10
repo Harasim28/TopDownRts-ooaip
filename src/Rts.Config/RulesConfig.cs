@@ -8,7 +8,11 @@ namespace Rts.Config;
 /// Конфиг параметров игры, загруженный из JSON (эксперимент, ветка experiment/json-rules-config):
 /// три секции — mode (HostRuleSet), movement (MovementConfig), rating (EloConfig).
 /// Секции необязательны: отсутствующая секция = дефолты домена, значения в файле — те же числа,
-/// что и в коде. Домен остаётся без I/O: файл читает только этот проект.
+/// что и в коде. ДОМЕННЫЕ правила (ограничения и дефолты движения/Эло) живут в Rts.Domain
+/// (DomainRules/MovementConfig/EloConfig) — адаптер проверяет числа ровно ими.
+/// Частичный пресет точек баз дополняется доменными значениями: незаданные точки берутся из
+/// MovementConfig.DefaultBasePoints, чтобы спавн обеих сторон оставался возможен.
+/// Домен остаётся без I/O: файл читает только этот проект.
 /// Это ПАРАМЕТРЫ, а не поведение: меняет числа ползунков/движения/рейтинга, не механику.
 /// </summary>
 public sealed record RulesConfig
@@ -55,7 +59,8 @@ public sealed record RulesConfig
         }
         catch (JsonException e)
         {
-            throw new RulesConfigException($"некорректный JSON: {e.Message}");
+            // путь JSON ($...movement.mapWidth) переводим в путь свойства домена (movement.mapWidth)
+            throw FromJsonError(e);
         }
 
         return new RulesConfig
@@ -64,6 +69,20 @@ public sealed record RulesConfig
             Movement = BuildMovement(root.Movement),
             Rating = BuildRating(root.Rating),
         };
+    }
+
+    private static RulesConfigException FromJsonError(JsonException e)
+    {
+        var path = e.Path?.TrimStart('$');
+        if (string.IsNullOrEmpty(path) || path == "")
+        {
+            return new RulesConfigException($"некорректный JSON: {e.Message}");
+        }
+
+        path = path.TrimStart('.');
+        return path.Length == 0
+            ? new RulesConfigException($"некорректный JSON: {e.Message}")
+            : new RulesConfigException(path, $"некорректное значение: {e.Message}");
     }
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -85,7 +104,8 @@ public sealed record RulesConfig
         var mode = Rts.Domain.Mode.BaseControl;
         if (dto.Type is { } type)
         {
-            if (!Enum.TryParse<Rts.Domain.Mode>(type, ignoreCase: true, out var parsed))
+            // доменное ограничение: ТОЛЬКО определённые значения Mode (числовые «999» — в домене нет)
+            if (!DomainRules.TryParseModeName(type, out var parsed))
             {
                 throw new RulesConfigException("mode.type", $"неподдержанный режим '{type}' (доступен только '{nameof(Rts.Domain.Mode.BaseControl)}')");
             }
@@ -138,21 +158,23 @@ public sealed record RulesConfig
             return MovementConfig.Default();
         }
 
+        // Ограничения движения — доменные (DomainRules), дефолты — константы MovementConfig.Default*;
+        // InvalidOperationException доменных правил оборачивается в RulesConfigException с путём поля.
         var config = new MovementConfig
         {
-            MapWidth = Positive(dto.MapWidth, MovementConfig.DefaultMapWidth, "movement.mapWidth"),
-            MapHeight = Positive(dto.MapHeight, MovementConfig.DefaultMapHeight, "movement.mapHeight"),
-            BaseZoneRadius = Positive(dto.BaseZoneRadius, MovementConfig.DefaultBaseZoneRadius, "movement.baseZoneRadius"),
-            BaseSpeedUnitsPerSecond = Positive(dto.BaseSpeedUnitsPerSecond, MovementConfig.DefaultBaseSpeedUnitsPerSecond, "movement.baseSpeedUnitsPerSecond"),
-            UnknownClassSpeedMultiplier = Positive(dto.UnknownClassSpeedMultiplier, MovementConfig.DefaultUnknownClassSpeedMultiplier, "movement.unknownClassSpeedMultiplier"),
-            AfterburnerFuelPerSecond = Positive(dto.AfterburnerFuelPerSecond, MovementConfig.DefaultAfterburnerFuelPerSecond, "movement.afterburnerFuelPerSecond"),
-            FuelCapacity = Positive(dto.FuelCapacity, MovementConfig.DefaultFuelCapacity, "movement.fuelCapacity"),
-            FuelRegenPerSecond = NonNegative(dto.FuelRegenPerSecond, MovementConfig.DefaultFuelRegenPerSecond, "movement.fuelRegenPerSecond"),
-            AfterburnerSpeedMultiplier = AtLeastOne(
+            MapWidth = Move(dto.MapWidth, MovementConfig.DefaultMapWidth, "movement.mapWidth", DomainRules.MovementPositive),
+            MapHeight = Move(dto.MapHeight, MovementConfig.DefaultMapHeight, "movement.mapHeight", DomainRules.MovementPositive),
+            BaseZoneRadius = Move(dto.BaseZoneRadius, MovementConfig.DefaultBaseZoneRadius, "movement.baseZoneRadius", DomainRules.MovementPositive),
+            BaseSpeedUnitsPerSecond = Move(dto.BaseSpeedUnitsPerSecond, MovementConfig.DefaultBaseSpeedUnitsPerSecond, "movement.baseSpeedUnitsPerSecond", DomainRules.MovementPositive),
+            UnknownClassSpeedMultiplier = Move(dto.UnknownClassSpeedMultiplier, MovementConfig.DefaultUnknownClassSpeedMultiplier, "movement.unknownClassSpeedMultiplier", DomainRules.MovementPositive),
+            AfterburnerFuelPerSecond = Move(dto.AfterburnerFuelPerSecond, MovementConfig.DefaultAfterburnerFuelPerSecond, "movement.afterburnerFuelPerSecond", DomainRules.MovementPositive),
+            FuelCapacity = Move(dto.FuelCapacity, MovementConfig.DefaultFuelCapacity, "movement.fuelCapacity", DomainRules.MovementPositive),
+            FuelRegenPerSecond = Move(dto.FuelRegenPerSecond, MovementConfig.DefaultFuelRegenPerSecond, "movement.fuelRegenPerSecond", DomainRules.MovementNonNegative),
+            AfterburnerSpeedMultiplier = Move(
                 dto.AfterburnerSpeedMultiplier,
                 MovementConfig.DefaultAfterburnerSpeedMultiplier,
                 "movement.afterburnerSpeedMultiplier",
-                "должно быть >= 1 (форсаж не может замедлять)"),
+                (value, @default, path) => DomainRules.MovementAtLeastOne(value, @default, path, "должно быть >= 1 (форсаж не может замедлять)")),
             BasePoints = BuildBasePoints(dto.BasePoints),
             ClassSpeedMultipliers = BuildClassSpeedMultipliers(dto.ClassSpeedMultipliers),
         };
@@ -160,32 +182,90 @@ public sealed record RulesConfig
         return config;
     }
 
-    /// <summary>Точки баз из JSON или дефолтные точки домена, если секция не задана.</summary>
-    private static IReadOnlyDictionary<BaseId, ShipPosition> BuildBasePoints(Dictionary<string, double[]>? points)
+    /// <summary>Доменное правило движения: исключение правила → RulesConfigException с путём поля.</summary>
+    private static double Move(double? value, double @default, string path, Func<double?, double, string, double> rule)
+    {
+        try
+        {
+            return rule(value, @default, path);
+        }
+        catch (InvalidOperationException e)
+        {
+            throw new RulesConfigException(path, e.Message);
+        }
+    }
+
+    /// <summary>
+    /// Точки баз из JSON. ЧАСТИЧНЫЙ пресет дополняется доменными значениями: незаданные точки
+    /// берутся из MovementConfig.DefaultBasePoints — тогда существующий файл с одной точкой homeA
+    /// продолжает работать, а спавн обеих сторон остаётся возможен (карта всегда содержит все три точки).
+    /// </summary>
+    private static IReadOnlyDictionary<BaseId, ShipPosition> BuildBasePoints(Dictionary<string, JsonElement>? points)
     {
         if (points is null)
         {
             return MovementConfig.DefaultBasePoints;
         }
 
-        var result = new Dictionary<BaseId, ShipPosition>();
-        foreach (var (key, coordinates) in points)
+        var result = new Dictionary<BaseId, ShipPosition>(MovementConfig.DefaultBasePoints);
+        foreach (var (key, element) in points)
         {
             var path = $"movement.basePoints.{key}";
-            if (!Enum.TryParse<BaseId>(key, ignoreCase: true, out var baseId))
+            if (!DomainRules.TryParseBaseId(key, out var baseId))
             {
                 throw new RulesConfigException(path, $"неизвестная база '{key}' (доступны homeA, central, homeB)");
             }
 
-            if (coordinates.Length != 2)
-            {
-                throw new RulesConfigException(path, "точка базы — массив из двух чисел [x, y]");
-            }
-
-            result[baseId] = new ShipPosition(coordinates[0], coordinates[1]);
+            result[baseId] = ReadBasePoint(element, path);
         }
 
         return result;
+    }
+
+    /// <summary>Координаты точки: массив из двух КОНЕЧНЫХ чисел; null/не число/1e400 — ошибкa с путём x/y.</summary>
+    private static ShipPosition ReadBasePoint(JsonElement element, string path)
+    {
+        if (element.ValueKind is not JsonValueKind.Array)
+        {
+            throw new RulesConfigException(path, "точка базы — массив из двух чисел [x, y]");
+        }
+
+        if (element.GetArrayLength() < 2)
+        {
+            throw new RulesConfigException(path, "точка базы — массив из двух чисел [x, y]");
+        }
+
+        return new ShipPosition(ReadCoordinate(element[0], $"{path}.x"), ReadCoordinate(element[1], $"{path}.y"));
+    }
+
+    private static double ReadCoordinate(JsonElement element, string axisPath)
+    {
+        if (element.ValueKind is JsonValueKind.Null)
+        {
+            throw new RulesConfigException(axisPath, "координата не задана (null)");
+        }
+
+        if (element.ValueKind is not JsonValueKind.Number || !TryFiniteDouble(element, out var value))
+        {
+            throw new RulesConfigException(axisPath, "координата должна быть конечным числом");
+        }
+
+        return value;
+    }
+
+    /// <summary>Число из JSON: конечное (переполнение double, например 1e400, отклоняется).</summary>
+    private static bool TryFiniteDouble(JsonElement element, out double value)
+    {
+        try
+        {
+            value = element.GetDouble();
+        }
+        catch (FormatException)
+        {
+            value = double.NaN;
+        }
+
+        return double.IsFinite(value);
     }
 
     private static IReadOnlyDictionary<string, double> BuildClassSpeedMultipliers(Dictionary<string, double>? multipliers)
@@ -197,58 +277,13 @@ public sealed record RulesConfig
 
         foreach (var (className, multiplier) in multipliers)
         {
-            if (multiplier <= 0)
+            if (!double.IsFinite(multiplier) || multiplier <= 0)
             {
-                throw new RulesConfigException($"movement.classSpeedMultipliers.{className}", "множитель скорости должен быть > 0");
+                throw new RulesConfigException($"movement.classSpeedMultipliers.{className}", "множитель скорости должен быть конечным числом > 0");
             }
         }
 
         return multipliers;
-    }
-
-    private static double Positive(double? value, double defaultValue, string path)
-    {
-        if (value is null)
-        {
-            return defaultValue;
-        }
-
-        if (value <= 0)
-        {
-            throw new RulesConfigException(path, "должно быть > 0");
-        }
-
-        return value.Value;
-    }
-
-    private static double NonNegative(double? value, double defaultValue, string path)
-    {
-        if (value is null)
-        {
-            return defaultValue;
-        }
-
-        if (value < 0)
-        {
-            throw new RulesConfigException(path, "должно быть >= 0");
-        }
-
-        return value.Value;
-    }
-
-    private static double AtLeastOne(double? value, double defaultValue, string path, string message)
-    {
-        if (value is null)
-        {
-            return defaultValue;
-        }
-
-        if (value < 1)
-        {
-            throw new RulesConfigException(path, message);
-        }
-
-        return value.Value;
     }
 
     // --- rating ---
@@ -260,62 +295,45 @@ public sealed record RulesConfig
             return new EloConfig();
         }
 
+        // Дефолты Эло — из домена (EloConfig), ограничения — DomainRules; адаптер не заводит своих чисел.
+        var @default = new EloConfig();
         return new EloConfig
         {
-            StartRating = dto.StartRating ?? 0,
-            D = IntGreaterThanZero(dto.D, 400, "rating.d"),
-            NoviceK = IntGreaterThanZero(dto.NoviceK, 40, "rating.noviceK"),
-            NormalK = IntGreaterThanZero(dto.NormalK, 20, "rating.normalK"),
-            MasterK = IntGreaterThanZero(dto.MasterK, 10, "rating.masterK"),
-            NoviceGamesThreshold = IntNonNegative(dto.NoviceGamesThreshold, 30, "rating.noviceGamesThreshold"),
-            MasterRatingThreshold = dto.MasterRatingThreshold ?? 2400,
-            DrawScore = InRange01(dto.DrawScore, 0.5, "rating.drawScore"),
+            StartRating = dto.StartRating ?? @default.StartRating,
+            D = EloRule(dto.D, @default.D, "rating.d", DomainRules.EloGreaterThanZero),
+            NoviceK = EloRule(dto.NoviceK, @default.NoviceK, "rating.noviceK", DomainRules.EloGreaterThanZero),
+            NormalK = EloRule(dto.NormalK, @default.NormalK, "rating.normalK", DomainRules.EloGreaterThanZero),
+            MasterK = EloRule(dto.MasterK, @default.MasterK, "rating.masterK", DomainRules.EloGreaterThanZero),
+            NoviceGamesThreshold = EloRule(dto.NoviceGamesThreshold, @default.NoviceGamesThreshold, "rating.noviceGamesThreshold", DomainRules.EloNonNegative),
+            MasterRatingThreshold = dto.MasterRatingThreshold ?? @default.MasterRatingThreshold,
+            DrawScore = EloRule01(dto.DrawScore, @default.DrawScore, "rating.drawScore", DomainRules.EloInRange01),
         };
     }
 
-    private static int IntGreaterThanZero(int? value, int defaultValue, string path)
+    /// <summary>Доменное правило Эло: исключение правила → RulesConfigException с путём поля.</summary>
+    private static int EloRule(int? value, int @default, string path, Func<int?, int, string, int> rule)
     {
-        if (value is null)
+        try
         {
-            return defaultValue;
+            return rule(value, @default, path);
         }
-
-        if (value <= 0)
+        catch (InvalidOperationException e)
         {
-            throw new RulesConfigException(path, "должно быть > 0");
+            throw new RulesConfigException(path, e.Message);
         }
-
-        return value.Value;
     }
 
-    private static int IntNonNegative(int? value, int defaultValue, string path)
+    /// <summary>Доменное правило Эло (дробь): исключение правила → RulesConfigException с путём поля.</summary>
+    private static double EloRule01(double? value, double @default, string path, Func<double?, double, string, double> rule)
     {
-        if (value is null)
+        try
         {
-            return defaultValue;
+            return rule(value, @default, path);
         }
-
-        if (value < 0)
+        catch (InvalidOperationException e)
         {
-            throw new RulesConfigException(path, "должно быть >= 0");
+            throw new RulesConfigException(path, e.Message);
         }
-
-        return value.Value;
-    }
-
-    private static double InRange01(double? value, double defaultValue, string path)
-    {
-        if (value is null)
-        {
-            return defaultValue;
-        }
-
-        if (value < 0 || value > 1)
-        {
-            throw new RulesConfigException(path, "должно быть в диапазоне 0..1");
-        }
-
-        return value.Value;
     }
 
     // --- DTO: форма JSON-файла; неизвестные свойства запрещены ---
@@ -347,7 +365,7 @@ public sealed record RulesConfig
         public double? MapHeight { get; set; }
         public double? BaseZoneRadius { get; set; }
         public double? BaseSpeedUnitsPerSecond { get; set; }
-        public Dictionary<string, double[]>? BasePoints { get; set; }
+        public Dictionary<string, JsonElement>? BasePoints { get; set; } // координаты валидируем вручную (null/1e400 — с путём)
         public Dictionary<string, double>? ClassSpeedMultipliers { get; set; }
         public double? UnknownClassSpeedMultiplier { get; set; }
         public double? AfterburnerSpeedMultiplier { get; set; }

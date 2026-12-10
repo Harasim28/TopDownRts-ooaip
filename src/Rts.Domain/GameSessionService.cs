@@ -385,6 +385,31 @@ public sealed class GameSessionService : IGameSession
         }
 
         lane.Battle = _combat.Tick(battle).Battle;
+        AdoptLaneShips(lane, lane.Battle); // снапшот читает актуальный бой тика, не прежние объекты
+    }
+
+    /// <summary>
+    /// Сессия принимает результат тика: по контракту ICombatService.Tick вызывающий обязан
+    /// использовать возвращённое состояние — реализация может вернуть НОВЫЕ экземпляры кораблей,
+    /// и тогда прежние объекты в _spawned устарели (GetState показал бы корабли из до-тикового
+    /// боя). Струя (игрок, ShipId) — идентичность корабля, обновляем по нему.
+    /// </summary>
+    private void AdoptLaneShips(Lane lane, Battle battle)
+    {
+        Adopt(lane.Match.A, battle.TeamA);
+        Adopt(lane.Match.B, battle.TeamB);
+
+        void Adopt(PlayerId owner, Fleet fleet)
+        {
+            foreach (var ship in fleet.Ships)
+            {
+                var key = new MoveKey(owner, ship.Id);
+                if (_spawned.ContainsKey(key))
+                {
+                    _spawned[key] = (ship, owner);
+                }
+            }
+        }
     }
 
     private bool AnySideInRange(Lane lane)

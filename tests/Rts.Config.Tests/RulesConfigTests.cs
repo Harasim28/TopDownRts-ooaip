@@ -9,6 +9,14 @@ namespace Rts.Config.Tests;
 /// </summary>
 public class RulesConfigTests
 {
+    // --- для сценария «от загрузки пресета до спавна обеих сторон» ---
+
+    private static readonly PlayerId P1 = new("p1");
+    private static readonly PlayerId P2 = new("p2");
+    private static readonly PlayerId P3 = new("p3");
+    private static readonly PlayerId P4 = new("p4");
+    private static readonly Team TeamA = new(0);
+
     // --- happy path ---
 
     [Fact]
@@ -132,6 +140,101 @@ public class RulesConfigTests
         var rulesEx = Assert.IsType<RulesConfigException>(ex);
         Assert.Contains("mode.type", rulesEx.Message);
         Assert.Contains("Deathmatch", rulesEx.Message);
+    }
+
+    /// <summary>Ревизия «Валидация JSON»: числовое «999» Enum.TryParse пропускал бы как значение enum —
+    /// домен признаёт только определённые значения Mode, всё прочее (и «999») отклоняется с путём.</summary>
+    [Fact]
+    public void Числовой_мусор_в_mode_type_отклоняется()
+    {
+        var ex = Record.Exception(() => RulesConfig.Parse("""{ "mode": { "type": "999" } }"""));
+
+        var rulesEx = Assert.IsType<RulesConfigException>(ex);
+        Assert.Contains("mode.type", rulesEx.Message);
+        Assert.Contains("999", rulesEx.Message);
+    }
+
+    /// <summary>Ревизия «Валидация JSON»: null-координата точки базы — RulesConfigException с путём поля.</summary>
+    [Fact]
+    public void Null_координата_точки_базы_отклоняется_с_путём_оси()
+    {
+        var ex = Record.Exception(() => RulesConfig.Parse(
+            """{ "movement": { "basePoints": { "homeA": [null, 1000] } } }"""));
+
+        var rulesEx = Assert.IsType<RulesConfigException>(ex);
+        Assert.Contains("movement.basePoints.homeA.x", rulesEx.Message);
+        Assert.Contains("null", rulesEx.Message);
+    }
+
+    /// <summary>Валидация JSON: переполнение double (1e400) отклоняется с путём поля.</summary>
+    [Fact]
+    public void Число_1e400_в_mapWidth_отклоняется_с_путём()
+    {
+        var ex = Record.Exception(() => RulesConfig.Parse("""{ "movement": { "mapWidth": 1e400 } }"""));
+
+        var rulesEx = Assert.IsType<RulesConfigException>(ex);
+        Assert.Contains("movement.mapWidth", rulesEx.Message);
+    }
+
+    /// <summary>Переполнение double в координатах точки тоже отклоняется с путём оси.</summary>
+    [Fact]
+    public void Число_1e400_в_координате_отклоняется_с_путём_оси()
+    {
+        var ex = Record.Exception(() => RulesConfig.Parse(
+            """{ "movement": { "basePoints": { "homeA": [500, 1e400] } } }"""));
+
+        var rulesEx = Assert.IsType<RulesConfigException>(ex);
+        Assert.Contains("movement.basePoints.homeA.y", rulesEx.Message);
+    }
+
+    // --- ревизия «Карта из JSON»: частичный пресет дополняется доменными значениями ---
+
+    [Fact]
+    public void Часть_точек_баз_дополняется_доменными_дефолтами()
+    {
+        var config = RulesConfig.Parse("""{ "movement": { "basePoints": { "homeA": [300, 1000] } } }""");
+
+        // заданная точка — из файла, остальные две — доменные дефолты: карта всегда полная
+        Assert.Equal(3, config.Movement.BasePoints.Count);
+        Assert.Equal(new ShipPosition(300, 1000), config.Movement.BasePoints[BaseId.HomeA]);
+        Assert.Equal(MovementConfig.DefaultBasePoints[BaseId.Central], config.Movement.BasePoints[BaseId.Central]);
+        Assert.Equal(MovementConfig.DefaultBasePoints[BaseId.HomeB], config.Movement.BasePoints[BaseId.HomeB]);
+    }
+
+    /// <summary>Полный путь: загрузка пресета с ОДНОЙ точкой homeA → спавн ОБОИХ сторон успешен
+    /// (карта содержит все три точки, спавн у homeB возможен; раньше падал на CenterOf(HomeB)).</summary>
+    [Fact]
+    public void От_загрузки_пресета_с_одной_точкой_до_спавна_обеих_сторон()
+    {
+        var config = RulesConfig.Parse("""{ "movement": { "basePoints": { "homeA": [300, 1000] } } }""");
+
+        var rooms = new RoomService();
+        var created = rooms.CreateRoom(P1);
+        rooms.Join(created.Room.Id, P2);
+        rooms.Join(created.Room.Id, P3);
+        rooms.Join(created.Room.Id, P4);
+        var session = GameSessionService.StartFromRoom(rooms, created.Room.Id, HostRuleSet.Default(), movement: config.Movement);
+
+        session.SetFleet(P1, [new ShipUnit(new ShipId("a1"), "scout", 30, 10)]);
+        session.SetFleet(P3, [new ShipUnit(new ShipId("b1"), "scout", 30, 10)]);
+        session.ConfirmFleet(P1);
+        Assert.NotNull(session.ConfirmFleet(P3)); // пара стартует на втором подтверждении
+        session.SetFleet(P2, [new ShipUnit(new ShipId("a2"), "scout", 30, 10)]);
+        session.SetFleet(P4, [new ShipUnit(new ShipId("b2"), "scout", 30, 10)]);
+        session.ConfirmFleet(P2); // пара ещё не дозакупилась (P4 не подтвердил) — это нормально
+        Assert.NotNull(session.ConfirmFleet(P4)); // спавн второй стороны не падает на homeB
+
+        var state = session.GetState();
+        Assert.True(state.BattleStarted);
+        Assert.Equal(4, state.Ships.Count); // по одному кораблю на игрока, обе пары заспавнены
+        foreach (var ship in state.Ships)
+        {
+            var homeSide = ship.Team == TeamA
+                ? config.Movement.BasePoints[BaseId.HomeA]
+                : config.Movement.BasePoints[BaseId.HomeB];
+            Assert.True(ship.Position.DistanceTo(homeSide) <= config.Movement.BaseZoneRadius,
+                $"корабль {ship.Ship.Value} спавнится в зоне своей стороны");
+        }
     }
 
     // --- ошибки файла ---
