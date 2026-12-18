@@ -205,11 +205,22 @@ internal sealed class MainWindow : Window
         }
     }
 
+    private bool _updatingShipList;
+
     private void SelectShipByIndex(int index)
     {
+        if (_updatingShipList) return;
         var ships = _client.State.Ships.Where(ship => ship.Alive && ship.Player == _client.CurrentPlayer).ToArray();
         if (index < 0 || index >= ships.Length) return;
-        _ships.SelectedIndex = index;
+        _updatingShipList = true;
+        try
+        {
+            _ships.SelectedIndex = index;
+        }
+        finally
+        {
+            _updatingShipList = false;
+        }
         _client.SelectShip(ships[index].Ship);
         _selectionHint.Text = $"Выбран {ships[index].Ship.Value}; кликните цель на карте";
         _map.InvalidateVisual();
@@ -219,14 +230,23 @@ internal sealed class MainWindow : Window
     private void UpdateShipList(IReadOnlyList<SessionShipState>? ships = null)
     {
         ships ??= _client.State.Ships.Where(ship => ship.Alive && ship.Player == _client.CurrentPlayer).ToArray();
-        _ships.ItemsSource = ships.Select((ship, index) => $"{index + 1}. {ship.Ship.Value} · {ship.Class}\nHull {ship.Hull} · Fuel {ship.Fuel:0}").ToArray();
-        _ships.SelectionChanged -= OnShipListSelectionChanged;
-        _ships.SelectionChanged += OnShipListSelectionChanged;
-        _ships.SelectedIndex = -1;
+        // Обновление ItemsSource поднимает SelectionChanged; без флага обработчик
+        // вызывает SelectShipByIndex → RefreshPanel → UpdateShipList и уходит в рекурсию.
+        _updatingShipList = true;
+        try
+        {
+            _ships.ItemsSource = ships.Select((ship, index) => $"{index + 1}. {ship.Ship.Value} · {ship.Class}\nHull {ship.Hull} · Fuel {ship.Fuel:0}").ToArray();
+            _ships.SelectedIndex = -1;
+        }
+        finally
+        {
+            _updatingShipList = false;
+        }
     }
 
     private void OnShipListSelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
+        if (_updatingShipList) return;
         if (_ships.SelectedIndex >= 0) SelectShipByIndex(_ships.SelectedIndex);
     }
 
