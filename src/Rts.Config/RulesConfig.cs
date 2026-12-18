@@ -26,6 +26,9 @@ public sealed record RulesConfig
     /// <summary>Параметры рейтинговой политики Эло. По умолчанию — new EloConfig().</summary>
     public EloConfig Rating { get; init; } = new();
 
+    /// <summary>Бюджет и цены закупки; сумма валидируется доменным FleetRegistry.</summary>
+    public BalanceConfig Fleet { get; init; } = new();
+
     /// <summary>Прочитать конфиг из файла. Любая ошибка чтения/разбора — RulesConfigException.</summary>
     public static RulesConfig Load(string path)
     {
@@ -68,6 +71,7 @@ public sealed record RulesConfig
             Mode = BuildMode(root.Mode),
             Movement = BuildMovement(root.Movement),
             Rating = BuildRating(root.Rating),
+            Fleet = BuildFleet(root.Fleet),
         };
     }
 
@@ -93,6 +97,39 @@ public sealed record RulesConfig
     };
 
     // --- mode ---
+
+    private static BalanceConfig BuildFleet(FleetDto? dto)
+    {
+        var defaults = new BalanceConfig();
+        var budget = BoundedPositive(dto?.StartingBudget, defaults.PurchaseCapPoints, "fleet.startingBudget");
+        var medium = BoundedPositive(dto?.Prices?.Medium, defaults.MediumShipPrice, "fleet.prices.medium");
+        var light = BoundedPositive(dto?.Prices?.Light, defaults.LightShipPrice, "fleet.prices.light");
+        var scout = BoundedPositive(dto?.Prices?.Scout, defaults.ScoutShipPrice, "fleet.prices.scout");
+        var classes = new Dictionary<string, ShipClassProfile>(BalanceConfig.DefaultShipClasses, StringComparer.Ordinal)
+        {
+            ["medium"] = BalanceConfig.DefaultShipClasses["medium"] with { Cost = medium },
+            ["light"] = BalanceConfig.DefaultShipClasses["light"] with { Cost = light },
+            ["scout"] = BalanceConfig.DefaultShipClasses["scout"] with { Cost = scout },
+        };
+        return defaults with
+        {
+            MaxShipsPerFleet = BoundedPositive(dto?.MaxShipsPerFleet, defaults.MaxShipsPerFleet, "fleet.maxShipsPerFleet"),
+            MaxShipsPerClass = BoundedPositive(dto?.MaxShipsPerClass, defaults.MaxShipsPerClass, "fleet.maxShipsPerClass"),
+            PurchaseCapPoints = budget,
+            MediumShipPrice = medium,
+            LightShipPrice = light,
+            ScoutShipPrice = scout,
+            ShipClasses = classes,
+        };
+    }
+
+    private static int BoundedPositive(int? value, int fallback, string path)
+    {
+        var result = value ?? fallback;
+        if (result is < 1 or > 10000)
+            throw new RulesConfigException(path, "значение должно быть в диапазоне 1..10000");
+        return result;
+    }
 
     private static HostRuleSet BuildMode(ModeDto? dto)
     {
@@ -170,6 +207,16 @@ public sealed record RulesConfig
             AfterburnerFuelPerSecond = Move(dto.AfterburnerFuelPerSecond, MovementConfig.DefaultAfterburnerFuelPerSecond, "movement.afterburnerFuelPerSecond", DomainRules.MovementPositive),
             FuelCapacity = Move(dto.FuelCapacity, MovementConfig.DefaultFuelCapacity, "movement.fuelCapacity", DomainRules.MovementPositive),
             FuelRegenPerSecond = Move(dto.FuelRegenPerSecond, MovementConfig.DefaultFuelRegenPerSecond, "movement.fuelRegenPerSecond", DomainRules.MovementNonNegative),
+            ShipClearanceRadius = ShipClearanceRadius(dto.ShipClearanceRadius),
+            MeteorLogClearanceRadius = MeteorLogClearanceRadius(dto.MeteorLogClearanceRadius),
+            TickIntervalMilliseconds = TickInterval(dto.TickIntervalMilliseconds),
+            MeteorSeed = dto.MeteorSeed ?? MovementConfig.DefaultMeteorSeed,
+            MeteorStaticCount = MeteorCount(dto.MeteorStaticCount),
+            MeteorRadius = Move(dto.MeteorRadius, MovementConfig.DefaultMeteorRadius, "movement.meteorRadius", DomainRules.MovementPositive),
+            MeteorDamage = Move(dto.MeteorDamage, MovementConfig.DefaultMeteorDamage, "movement.meteorDamage", DomainRules.MovementPositive),
+            MeteorSpeed = Move(dto.MeteorSpeed, MovementConfig.DefaultMeteorSpeed, "movement.meteorSpeed", DomainRules.MovementPositive),
+            MeteorSpawnIntervalSeconds = MeteorSpawnInterval(dto.MeteorSpawnIntervalSeconds),
+            MeteorFlightRadius = Move(dto.MeteorFlightRadius, MovementConfig.DefaultMeteorFlightRadius, "movement.meteorFlightRadius", DomainRules.MovementPositive),
             AfterburnerSpeedMultiplier = Move(
                 dto.AfterburnerSpeedMultiplier,
                 MovementConfig.DefaultAfterburnerSpeedMultiplier,
@@ -179,7 +226,86 @@ public sealed record RulesConfig
             ClassSpeedMultipliers = BuildClassSpeedMultipliers(dto.ClassSpeedMultipliers),
         };
 
-        return config;
+        // Legacy JSON with only the old value stays fixed; new rules get a useful default range.
+        var (meteorMinSpeed, meteorMaxSpeed) = MeteorRange(
+            dto.MeteorMinSpeed, dto.MeteorMaxSpeed, dto.MeteorSpeed is null ? null : config.MeteorSpeed,
+            MovementConfig.DefaultMeteorMinSpeed, MovementConfig.DefaultMeteorMaxSpeed,
+            MovementConfig.MinimumMeteorFlightSpeed, MovementConfig.MaximumMeteorFlightSpeed,
+            "movement.meteorMinSpeed", "movement.meteorMaxSpeed");
+        var (meteorMinRadius, meteorMaxRadius) = MeteorRange(
+            dto.MeteorMinFlightRadius, dto.MeteorMaxFlightRadius,
+            dto.MeteorFlightRadius is null || config.MeteorFlightRadius <= 0 ? null : config.MeteorFlightRadius,
+            MovementConfig.DefaultMeteorMinFlightRadius, MovementConfig.DefaultMeteorMaxFlightRadius,
+            MovementConfig.MinimumMeteorFlightRadius, MovementConfig.MaximumMeteorFlightRadius,
+            "movement.meteorMinFlightRadius", "movement.meteorMaxFlightRadius");
+        return config with
+        {
+            MeteorMinSpeed = meteorMinSpeed,
+            MeteorMaxSpeed = meteorMaxSpeed,
+            MeteorMinFlightRadius = meteorMinRadius,
+            MeteorMaxFlightRadius = meteorMaxRadius,
+        };
+    }
+
+    private static double MeteorLogClearanceRadius(double? value)
+    {
+        var radius = value ?? MovementConfig.DefaultMeteorLogClearanceRadius;
+        if (!double.IsFinite(radius) || radius < 0 || radius > 100)
+            throw new RulesConfigException("movement.meteorLogClearanceRadius", "значение должно быть конечным и в диапазоне [0, 100]");
+        return radius;
+    }
+
+    private static int TickInterval(int? value)
+    {
+        var interval = value ?? MovementConfig.DefaultTickIntervalMilliseconds;
+        if (interval is < 1 or > MovementConfig.MaximumTickIntervalMilliseconds)
+            throw new RulesConfigException("movement.tickIntervalMilliseconds", "значение должно быть в диапазоне 1..5000 мс");
+        return interval;
+    }
+
+    private static double ShipClearanceRadius(double? value)
+    {
+        var radius = value ?? MovementConfig.DefaultShipClearanceRadius;
+        if (!double.IsFinite(radius) || radius < 0 || radius > 100)
+            throw new RulesConfigException("movement.shipClearanceRadius", "значение должно быть конечным и в диапазоне [0, 100]");
+        return radius;
+    }
+
+    private static int MeteorCount(int? value)
+    {
+        var result = value ?? MovementConfig.DefaultMeteorStaticCount;
+        if (result < 0 || result > MovementConfig.MaximumMeteorStaticCount)
+            throw new RulesConfigException("movement.meteorStaticCount", $"значение должно быть от 0 до {MovementConfig.MaximumMeteorStaticCount}");
+        return result;
+    }
+
+    private static (double Min, double Max) MeteorRange(
+        double? minValue, double? maxValue, double? legacyValue,
+        double defaultMin, double defaultMax, double minimumAllowed, double maximumAllowed,
+        string minPath, string maxPath)
+    {
+        var min = minValue ?? legacyValue ?? defaultMin;
+        var max = maxValue ?? legacyValue ?? defaultMax;
+        if (!double.IsFinite(min) || min < minimumAllowed || min > maximumAllowed)
+            throw new RulesConfigException(minPath, $"значение должно быть в диапазоне {minimumAllowed}..{maximumAllowed}");
+        if (!double.IsFinite(max) || max < min || max > maximumAllowed)
+            throw new RulesConfigException(maxPath, $"значение должно быть не меньше {min} и не больше {maximumAllowed}");
+        return (min, max);
+    }
+
+    private static double MeteorSpawnInterval(double? value)
+    {
+        var result = value ?? MovementConfig.DefaultMeteorSpawnIntervalSeconds;
+        if (!double.IsFinite(result) || result < MovementConfig.MinimumMeteorSpawnIntervalSeconds)
+            throw new RulesConfigException("movement.meteorSpawnIntervalSeconds", $"значение должно быть не меньше {MovementConfig.MinimumMeteorSpawnIntervalSeconds} с");
+        return result;
+    }
+
+    private static int NonNegative(int? value, int fallback, string path)
+    {
+        var result = value ?? fallback;
+        if (result < 0) throw new RulesConfigException(path, "значение должно быть неотрицательным");
+        return result;
     }
 
     /// <summary>Доменное правило движения: исключение правила → RulesConfigException с путём поля.</summary>
@@ -344,6 +470,7 @@ public sealed record RulesConfig
         public ModeDto? Mode { get; set; }
         public MovementDto? Movement { get; set; }
         public RatingDto? Rating { get; set; }
+        public FleetDto? Fleet { get; set; }
     }
 
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -372,6 +499,37 @@ public sealed record RulesConfig
         public double? AfterburnerFuelPerSecond { get; set; }
         public double? FuelCapacity { get; set; }
         public double? FuelRegenPerSecond { get; set; }
+        public double? ShipClearanceRadius { get; set; }
+        public double? MeteorLogClearanceRadius { get; set; }
+        public int? TickIntervalMilliseconds { get; set; }
+        public int? MeteorSeed { get; set; }
+        public int? MeteorStaticCount { get; set; }
+        public double? MeteorRadius { get; set; }
+        public double? MeteorDamage { get; set; }
+        public double? MeteorSpeed { get; set; }
+        public double? MeteorMinSpeed { get; set; }
+        public double? MeteorMaxSpeed { get; set; }
+        public double? MeteorSpawnIntervalSeconds { get; set; }
+        public double? MeteorFlightRadius { get; set; }
+        public double? MeteorMinFlightRadius { get; set; }
+        public double? MeteorMaxFlightRadius { get; set; }
+    }
+
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    private sealed class FleetDto
+    {
+        public int? StartingBudget { get; set; }
+        public int? MaxShipsPerFleet { get; set; }
+        public int? MaxShipsPerClass { get; set; }
+        public FleetPricesDto? Prices { get; set; }
+    }
+
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    private sealed class FleetPricesDto
+    {
+        public int? Medium { get; set; }
+        public int? Light { get; set; }
+        public int? Scout { get; set; }
     }
 
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]

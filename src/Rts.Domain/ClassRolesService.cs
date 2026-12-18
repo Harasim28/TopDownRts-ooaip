@@ -15,6 +15,7 @@ namespace Rts.Domain;
 public sealed class ClassRolesService : IClassRolesPolicy, IShotDamageModifier
 {
     private readonly ClassRolesConfig _config;
+    private readonly Dictionary<MoveKey, double> _healRemainders = new();
 
     public ClassRolesService(ClassRolesConfig? config = null) => _config = config ?? ClassRolesConfig.Default();
 
@@ -32,6 +33,10 @@ public sealed class ClassRolesService : IClassRolesPolicy, IShotDamageModifier
 
         var seconds = tick.Span.TotalSeconds;
         var units = tick.Units.ToDictionary(unit => new MoveKey(unit.Player, unit.Ship));
+        foreach (var key in _healRemainders.Keys.Where(key => !units.TryGetValue(key, out var unit) || !unit.Alive).ToArray())
+        {
+            _healRemainders.Remove(key);
+        }
 
         // накопители эффектов по паре (владелец, корабль): несколько аур на одну цель складываются
         var effects = new Dictionary<MoveKey, (double Heal, double Refuel)>();
@@ -63,7 +68,10 @@ public sealed class ClassRolesService : IClassRolesPolicy, IShotDamageModifier
         foreach (var (key, (healSum, refuelSum)) in effects)
         {
             var unit = units[key];
-            var healed = (int)Math.Round(Math.Min(healSum, unit.MaxHull - unit.Hull), MidpointRounding.AwayFromZero);
+            var missingHull = Math.Max(0, unit.MaxHull - unit.Hull);
+            var healAmount = missingHull == 0 ? 0 : healSum + _healRemainders.GetValueOrDefault(key);
+            var healed = Math.Min((int)Math.Floor(healAmount), missingHull);
+            _healRemainders[key] = healed >= missingHull ? 0 : healAmount - healed;
             var refueled = Math.Min(refuelSum, unit.FuelCapacity - unit.Fuel);
             if (healed > 0 || refueled > 0)
             {

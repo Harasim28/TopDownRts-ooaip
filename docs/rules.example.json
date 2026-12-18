@@ -1,4 +1,12 @@
 {
+  "fleet": {
+    "startingBudget": 100,
+    "prices": {
+      "medium": 30,
+      "light": 20,
+      "scout": 10
+    }
+  },
   "mode": {
     "type": "BaseControl",
     "holdAllBasesMinutes": 10,
@@ -30,7 +38,19 @@
     "afterburnerSpeedMultiplier": 2.0,
     "afterburnerFuelPerSecond": 10,
     "fuelCapacity": 100,
-    "fuelRegenPerSecond": 2
+    "fuelRegenPerSecond": 2,
+    "shipClearanceRadius": 10,
+    "meteorSeed": 1,
+    "meteorStaticCount": 12,
+    "meteorRadius": 35,
+    "meteorDamage": 10,
+    "meteorSpeed": 120,
+    "meteorMinSpeed": 80,
+    "meteorMaxSpeed": 160,
+    "meteorSpawnIntervalSeconds": 15,
+    "meteorFlightRadius": 20,
+    "meteorMinFlightRadius": 10,
+    "meteorMaxFlightRadius": 30
   },
   "rating": {
     "startRating": 0,

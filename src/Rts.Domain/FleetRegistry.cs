@@ -20,6 +20,45 @@ public class FleetRegistry : IFleetRegistry
 
     public void SetFleet(MatchId match, PlayerId player, IReadOnlyList<ShipUnit> ships)
     {
+        ArgumentNullException.ThrowIfNull(ships);
+        if (ships.Count == 0)
+        {
+            throw new ArgumentException("Флот должен содержать хотя бы один корабль", nameof(ships));
+        }
+
+        if (ships.Any(ship => ship is null || string.IsNullOrWhiteSpace(ship.Id.Value)))
+        {
+            throw new ArgumentException("Все корабли флота должны иметь корректный ShipId", nameof(ships));
+        }
+
+        if (ships.Select(ship => ship.Id).Distinct().Count() != ships.Count)
+        {
+            throw new ArgumentException("Идентификаторы кораблей во флоте должны быть уникальны", nameof(ships));
+        }
+
+        foreach (var ship in ships)
+        {
+            var profile = ProfileFor(ship.Class);
+            if (ship.MaxHull != profile.Hull || ship.MaxShield != profile.Shield)
+            {
+                throw new ArgumentException(
+                    $"Корабль класса {ship.Class} должен иметь корпус {profile.Hull} и щит {profile.Shield}",
+                    nameof(ships));
+            }
+        }
+
+        if (ships.Count > _config.MaxShipsPerFleet)
+        {
+            throw new InvalidOperationException($"Флот содержит {ships.Count} кораблей; максимум {_config.MaxShipsPerFleet}");
+        }
+
+        var classCounts = ships.GroupBy(ship => ship.Class, StringComparer.Ordinal).ToArray();
+        var tooMany = classCounts.FirstOrDefault(group => group.Count() > _config.MaxShipsPerClass);
+        if (tooMany is not null)
+        {
+            throw new InvalidOperationException($"Кораблей класса {tooMany.Key}: {tooMany.Count()}; максимум {_config.MaxShipsPerClass}");
+        }
+
         var key = (match, player);
         var cost = ships.Sum(s => ProfileFor(s.Class).Cost);
         if (cost > _config.PurchaseCapPoints)

@@ -81,7 +81,7 @@ public record ShipUnit
         ArgumentOutOfRangeException.ThrowIfNegative(shieldAbsorption);
         var absorbed = Math.Min(shieldAbsorption, Shield);
         Shield -= absorbed;
-        Hull -= damage - absorbed;
+        Hull = Math.Max(0, Hull - (damage - absorbed));
     }
 
     /// <summary>Такт лечения (спец-роль support): корпус растёт, но строго до MaxHull; мёртвый не поднимается.</summary>
@@ -148,6 +148,11 @@ public record BalanceConfig
     /// Дефолт с созвона 24.09 — НЕ подтверждено владельцем.
     /// </summary>
     public int PurchaseCapPoints { get; init; } = 100;
+    public int MaxShipsPerFleet { get; init; } = 12;
+    public int MaxShipsPerClass { get; init; } = 6;
+    public int MediumShipPrice { get; init; } = 30;
+    public int LightShipPrice { get; init; } = 20;
+    public int ScoutShipPrice { get; init; } = 10;
 
     /// <summary>
     /// Спецификация классов: класс-строка ShipUnit → профиль закупа. Шесть фиксированных классов
@@ -164,11 +169,11 @@ public record BalanceConfig
     public static IReadOnlyDictionary<string, ShipClassProfile> DefaultShipClasses { get; } =
         new Dictionary<string, ShipClassProfile>
         {
-            ["light"]   = new(Cost: 5,  Hull: 50,  Shield: 20),
-            ["medium"]  = new(Cost: 8,  Hull: 80,  Shield: 40),
+            ["light"]   = new(Cost: 20, Hull: 50,  Shield: 20),
+            ["medium"]  = new(Cost: 30, Hull: 80,  Shield: 40),
             ["heavy"]   = new(Cost: 12, Hull: 150, Shield: 80),
             ["support"] = new(Cost: 10, Hull: 70,  Shield: 50),
-            ["scout"]   = new(Cost: 4,  Hull: 30,  Shield: 10),
+            ["scout"]   = new(Cost: 10, Hull: 30,  Shield: 10),
             ["supply"]  = new(Cost: 9,  Hull: 60,  Shield: 30),
         };
 }

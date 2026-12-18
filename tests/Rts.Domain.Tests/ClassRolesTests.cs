@@ -31,6 +31,20 @@ public class ClassRolesTests
     // ---- 1. Ауры support/supply (сервисный уровень) ----
 
     [Fact]
+    public void Дробное_лечение_накапливается_между_тиками()
+    {
+        var policy = new ClassRolesService(new ClassRolesConfig { SupportHealPerSecond = 1 });
+        var support = Unit("support", 0, "s1", "support", new ShipPosition(0, 0), hull: 50);
+        var wounded = Unit("wounded", 0, "s2", "light", new ShipPosition(0, 0), hull: 20);
+
+        var first = policy.Tick(new ClassRolesTick(TimeSpan.FromMilliseconds(400), [support, wounded]));
+        var second = policy.Tick(new ClassRolesTick(TimeSpan.FromMilliseconds(600), [support, wounded]));
+
+        Assert.Empty(first.Applied);
+        Assert.Equal(1, Assert.Single(second.Applied).HullHealed);
+    }
+
+    [Fact]
     public void Саппорт_лечит_только_живых_союзников_в_радиусе()
     {
         var support = Unit("sup", 0, "s1", "support", new ShipPosition(0, 0), hull: 40, maxHull: 70);
@@ -135,6 +149,7 @@ public class ClassRolesTests
         combat.SetShotModifier(new ClassRolesService()); // уклонение — через модификатор урона выстрела
         var a = new Fleet(P1, TeamA, [Ship("as", "scout")]);                       // 30/10
         var b = new Fleet(P3, TeamB, [Ship("b1", "light"), Ship("b2", "light")]);  // 50/20
+        ((ICombatPositionTuning)combat).SetPositionProvider(_ => new ShipPosition(0, 0));
         var battle = combat.Start(new MatchId("m"), a, b);
 
         var tick = combat.Tick(battle);
@@ -281,6 +296,7 @@ public class ClassRolesTests
         public void RegisterShip(MoveKey key, string shipClass, ShipPosition at) => _inner.RegisterShip(key, shipClass, at);
         public void SetPath(MoveKey key, IReadOnlyList<Waypoint> path) => _inner.SetPath(key, path);
         public void Tick(TimeSpan span) => _inner.Tick(span);
+        public void Tick(TimeSpan span, IReadOnlyList<StaticMeteor>? obstacles) => _inner.Tick(span, obstacles);
         public ShipPosition PositionOf(MoveKey key) => _inner.PositionOf(key);
         public double FuelOf(MoveKey key) => _inner.FuelOf(key);
         public bool IsMoving(MoveKey key) => _inner.IsMoving(key);

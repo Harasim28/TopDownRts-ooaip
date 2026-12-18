@@ -13,13 +13,16 @@ internal static class TestBalance
         // --- кадр 3b: классы кораблей и капа закупа (фиксация владельца 05.11: 6 классов;
         //     ЧИСЛА ниже — дефолты, НЕ подтверждены владельцем, правки меняют только эти строки) ---
         PurchaseCapPoints = 100,
+        MediumShipPrice = 30,
+        LightShipPrice = 20,
+        ScoutShipPrice = 10,
         ShipClasses = new Dictionary<string, ShipClassProfile>
         {
-            ["light"]   = new(Cost: 5,  Hull: 50,  Shield: 20),
-            ["medium"]  = new(Cost: 8,  Hull: 80,  Shield: 40),
+            ["light"]   = new(Cost: 20, Hull: 50,  Shield: 20),
+            ["medium"]  = new(Cost: 30, Hull: 80,  Shield: 40),
             ["heavy"]   = new(Cost: 12, Hull: 150, Shield: 80),
             ["support"] = new(Cost: 10, Hull: 70,  Shield: 50),
-            ["scout"]   = new(Cost: 4,  Hull: 30,  Shield: 10),
+            ["scout"]   = new(Cost: 10, Hull: 30,  Shield: 10),
             ["supply"]  = new(Cost: 9,  Hull: 60,  Shield: 30),
         },
         UnknownClassProfile = new ShipClassProfile(Cost: 10, Hull: 100, Shield: 50),
@@ -51,6 +54,28 @@ public class LobbyTests
         Assert.Equal(ReadyState.WaitingReady, match.State);
         Assert.Same(match, lobby.TryGetMatch(new PlayerId("a")));
         Assert.Same(match, lobby.TryGetMatch(new PlayerId("b")));
+    }
+
+    [Fact]
+    public void Повторный_вход_в_очередь_отклоняется_и_не_создаёт_матч_сам_с_собой()
+    {
+        var lobby = TestDomain.Factory.CreateLobby(TestBalance.Balance);
+        var player = new PlayerId("a");
+
+        Assert.Null(lobby.Join(player));
+        Assert.Throws<InvalidOperationException>(() => lobby.Join(player));
+        var match = lobby.Join(new PlayerId("b"));
+        Assert.NotNull(match);
+        Assert.Equal(player, match!.A);
+        Assert.Equal(new PlayerId("b"), match.B);
+        Assert.NotEqual(match.A, match.B);
+    }
+
+    [Fact]
+    public void Отрицательное_время_лобби_отклоняется()
+    {
+        var lobby = TestDomain.Factory.CreateLobby(TestBalance.Balance);
+        Assert.Throws<ArgumentOutOfRangeException>(() => lobby.Tick(TimeSpan.FromSeconds(-1)));
     }
 
     [Fact]

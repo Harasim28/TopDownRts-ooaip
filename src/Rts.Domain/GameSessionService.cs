@@ -28,9 +28,11 @@ public sealed class GameSessionService : IGameSession
     private static readonly Team TeamB = new(1);
 
     private readonly IMatchOrchestrator _orchestrator;
+    private readonly IFleetRegistry _fleets;
     private readonly ICombatService _combat;
     private readonly IBaseControlService _bases;
     private readonly IFleetMovementService _movement;
+    private readonly MeteorField _meteors;
     private readonly IBaseMap _map;
     private readonly GameSessionTuning _tuning;
     // Репозиторий рейтинговой политики; null — плоская схема. Владелец хранилища — точка сборки:
@@ -39,6 +41,7 @@ public sealed class GameSessionService : IGameSession
     private readonly IPolicyRatingRepository? _policyRatings;
     private readonly IClassRolesPolicy? _classRoles;          // спец-роли классов; null — дефолт выключено
     private readonly MovementConfig _movementConfig;          // числа движения (бак — в снапшоте аур)
+    private readonly BalanceConfig _fleetRules;
     private readonly List<Lane> _lanes = new();
     private readonly Dictionary<MoveKey, (ShipUnit Ship, PlayerId Player)> _spawned = new();
     private readonly Dictionary<PlayerId, bool> _isTeamAByPlayer = new();
@@ -65,6 +68,7 @@ public sealed class GameSessionService : IGameSession
         Rules = rules ?? throw new ArgumentNullException(nameof(rules));
         _tuning = tuning ?? GameSessionTuning.Default();
         balance ??= new BalanceConfig();
+        _fleetRules = balance;
         factory ??= new InMemoryDomainFactory();
         _classRoles = classRoles; // спец-роли; null — дефолт выключено
         // Внешний репозиторий — приоритет: сессия не создаёт приватное хранилище, а использует
@@ -78,6 +82,11 @@ public sealed class GameSessionService : IGameSession
         if (participants is null || participants.Count != 4)
         {
             throw new InvalidOperationException("Полный ход 2v2 требует ровно четырёх участников комнаты");
+        }
+
+        if (participants.Distinct().Count() != participants.Count)
+        {
+            throw new InvalidOperationException("Состав сессии должен содержать четырёх разных участников");
         }
 
         _teamAPlayers = new List<PlayerId> { participants[0], participants[1] };
@@ -95,9 +104,12 @@ public sealed class GameSessionService : IGameSession
         Lobby = factory.CreateLobby(balance);
         Ratings = _policyRatings ?? factory.CreateRating(balance); // политика? хранилище политики : плоская схема
         var movementConfig = movement ?? MovementConfig.Default();
+        if (movementConfig.TickIntervalMilliseconds is < 1 or > MovementConfig.MaximumTickIntervalMilliseconds)
+        {
+            throw new ArgumentOutOfRangeException(nameof(movement), "Интервал игрового тика должен быть в диапазоне 1..5000 мс");
+        }
         _movementConfig = movementConfig;
-        // Внешнее движение — приоритет: точка сборки обеспечивает общее состояние кораблей
-        // для движения и дозаправки (один сервис на сессию, возможно внешний).
+        _meteors = new MeteorField(movementConfig, StartPositions(movementConfig, participants, _tuning));
         _movement = movementService ?? new FleetMovementService(movementConfig);
         _map = new BattleMap(movementConfig);
 
@@ -114,7 +126,13 @@ public sealed class GameSessionService : IGameSession
         }
 
         _combat = factory.CreateCombat(balance, AggregateShotModifier.Combine(shotModifiers));
+        if (_combat is ICombatPositionTuning positionTuning)
+        {
+            positionTuning.SetPositionProvider(key => _spawned.ContainsKey(key) ? _movement.PositionOf(key) : ShipPosition.Zero);
+            positionTuning.SetWeaponRange(_tuning.WeaponRange);
+        }
         var fleets = factory.CreateFleetRegistry(balance);
+        _fleets = fleets;
         _orchestrator = factory.CreateOrchestrator(Lobby, fleets, _combat);
         _bases = new BaseControlService(Rules);
 
@@ -149,9 +167,9 @@ public sealed class GameSessionService : IGameSession
 
     public HostRuleSet Rules { get; }
 
-    public IReadOnlyList<PlayerId> TeamAPlayers => _teamAPlayers;
+    public IReadOnlyList<PlayerId> TeamAPlayers => _teamAPlayers.AsReadOnly();
 
-    public IReadOnlyList<PlayerId> TeamBPlayers => _teamBPlayers;
+    public IReadOnlyList<PlayerId> TeamBPlayers => _teamBPlayers.AsReadOnly();
 
     public IMatchmakingService Lobby { get; }
 
@@ -162,6 +180,10 @@ public sealed class GameSessionService : IGameSession
     public SessionOutcome Outcome => _outcome;
 
     public Team? Winner => _winner;
+
+    public BalanceConfig FleetRules => _fleetRules;
+
+    public Fleet? GetFleet(PlayerId player) => _fleets.TryGetFleet(LaneOf(player).Match.Id, player);
 
     public void SetFleet(PlayerId player, IReadOnlyList<ShipUnit> ships)
     {
@@ -218,7 +240,10 @@ public sealed class GameSessionService : IGameSession
         }
 
         // 1) движение всех зарегистрированных кораблей (погибших — пути сняты ниже)
-        _movement.Tick(span);
+        var previousPositions = _spawned.ToDictionary(kv => kv.Key, kv => _movement.PositionOf(kv.Key));
+        _movement.Tick(span, _meteors.StaticMeteors);
+        var meteorShips = _spawned.ToDictionary(kv => kv.Key, kv => (kv.Value.Ship, _movement.PositionOf(kv.Key)));
+        _meteors.Tick(span, meteorShips, previousPositions);
 
         // 1b) ауры спец-ролей (после движения): лечат/дозаправляют живых союзников —
         //     только при подключённой политике (дефолт null — шаг ничего не делает)
@@ -337,7 +362,11 @@ public sealed class GameSessionService : IGameSession
             ScoreTeamA: _bases.ScoreOf(TeamA),
             ScoreTeamB: _bases.ScoreOf(TeamB),
             HoldAllSecondsTeamA: _bases.HoldAllSecondsOf(TeamA),
-            HoldAllSecondsTeamB: _bases.HoldAllSecondsOf(TeamB));
+            HoldAllSecondsTeamB: _bases.HoldAllSecondsOf(TeamB))
+        {
+            StaticMeteors = _meteors.StaticMeteors,
+            FlyingMeteors = _meteors.FlyingSnapshot(),
+        };
     }
 
     private Lane BuildLane(PlayerId playerA, PlayerId playerB)
@@ -356,6 +385,18 @@ public sealed class GameSessionService : IGameSession
         return new Lane { Match = match };
     }
 
+    private static IEnumerable<ShipPosition> StartPositions(MovementConfig config, IReadOnlyList<PlayerId> participants, GameSessionTuning tuning)
+    {
+        foreach (var player in participants.Select((id, index) => (id, index)))
+        {
+            var isTeamA = player.index < 2;
+            var slot = player.index % 2;
+            var center = config.BasePoints[isTeamA ? BaseId.HomeA : BaseId.HomeB];
+            var offset = (slot - 0.5) * 2 * tuning.SpawnOffsetPerPlayer;
+            yield return center + new ShipPosition(offset, 0);
+        }
+    }
+
     private void SpawnSide(PlayerId player, Fleet fleet, BaseId homeSide)
     {
         var center = _map.CenterOf(homeSide);
@@ -369,6 +410,10 @@ public sealed class GameSessionService : IGameSession
             _spawned.Add(key, (ship, player)); // дубликат ShipId у игрока — ошибка тут же
             _movement.RegisterShip(key, ship.Class, center + new ShipPosition(playerOffset, shipSpread));
         }
+
+        // Fleet layout is known only after registration; rebuild against actual spread ship positions.
+        var actualStartPositions = _spawned.Keys.Select(_movement.PositionOf).ToArray();
+        _meteors.RegenerateStaticMeteors(actualStartPositions);
     }
 
     private void TickLane(Lane lane)

@@ -74,6 +74,41 @@ public record MovementConfig
 
     /// <summary>Регенерация топлива, ед/сек, в обычном ходу (в форсаже — нет). Дефолт (2), не подтверждено.</summary>
     public const double DefaultFuelRegenPerSecond = 2;
+    public const double DefaultShipClearanceRadius = 10;
+    public const double DefaultMeteorLogClearanceRadius = 16;
+    public const int DefaultTickIntervalMilliseconds = 500;
+    public const int MaximumTickIntervalMilliseconds = 5000;
+
+    public const int DefaultMeteorSeed = 1;
+    public const int DefaultMeteorStaticCount = 12;
+    public const double DefaultMeteorRadius = 35;
+    public const double DefaultMeteorDamage = 10;
+    public const double DefaultMeteorSpeed = 120;
+    public const double DefaultMeteorFlightRadius = 20;
+    public const double MinimumMeteorFlightSpeed = 0.01;
+    public const double MaximumMeteorFlightSpeed = 10_000;
+    public const double DefaultMeteorMinSpeed = 80;
+    public const double DefaultMeteorMaxSpeed = 160;
+    public const double MinimumMeteorFlightRadius = 0.01;
+    public const double MaximumMeteorFlightRadius = 10_000;
+    public const double DefaultMeteorMinFlightRadius = 10;
+    public const double DefaultMeteorMaxFlightRadius = 30;
+    public const double DefaultMeteorSpawnIntervalSeconds = 15;
+    public const double MinimumMeteorSpawnIntervalSeconds = 0.05;
+    public const int MaximumMeteorStaticCount = 500;
+    public const int MaximumMeteorSpawnsPerTick = 1000;
+
+    public int MeteorSeed { get; init; } = DefaultMeteorSeed;
+    public int MeteorStaticCount { get; init; } = DefaultMeteorStaticCount;
+    public double MeteorRadius { get; init; } = DefaultMeteorRadius;
+    public double MeteorDamage { get; init; } = DefaultMeteorDamage;
+    public double MeteorSpeed { get; init; } = DefaultMeteorSpeed;
+    public double MeteorMinSpeed { get; init; } = DefaultMeteorMinSpeed;
+    public double MeteorMaxSpeed { get; init; } = DefaultMeteorMaxSpeed;
+    public double MeteorSpawnIntervalSeconds { get; init; } = DefaultMeteorSpawnIntervalSeconds;
+    public double MeteorFlightRadius { get; init; } = DefaultMeteorFlightRadius;
+    public double MeteorMinFlightRadius { get; init; } = DefaultMeteorMinFlightRadius;
+    public double MeteorMaxFlightRadius { get; init; } = DefaultMeteorMaxFlightRadius;
 
     public double MapWidth { get; init; } = DefaultMapWidth;   // дефолт, не подтверждено
     public double MapHeight { get; init; } = DefaultMapHeight; // дефолт, не подтверждено
@@ -123,6 +158,14 @@ public record MovementConfig
 
     public double FuelRegenPerSecond { get; init; } = DefaultFuelRegenPerSecond; // дефолт (2/с), не подтверждено
 
+    public double ShipClearanceRadius { get; init; } = DefaultShipClearanceRadius;
+
+    /// <summary>Дополнительный радиус эвристики UI-журнала для сближения корабля с метеором.</summary>
+    public double MeteorLogClearanceRadius { get; init; } = DefaultMeteorLogClearanceRadius;
+
+    /// <summary>Интервал игрового тика клиентов в миллисекундах (1..5000).</summary>
+    public int TickIntervalMilliseconds { get; init; } = DefaultTickIntervalMilliseconds;
+
     /// <summary>Множитель скорости класса: известный класс — словарь, иной — UnknownClassSpeedMultiplier.</summary>
     public double SpeedMultiplierOf(string @class) =>
         ClassSpeedMultipliers.TryGetValue(@class, out var multiplier) ? multiplier : UnknownClassSpeedMultiplier;
@@ -145,6 +188,22 @@ public interface IFleetMovementService
 
     /// <summary>Один тик движения: двигает к первой точке пути; доехал до точки — стоит.</summary>
     void Tick(TimeSpan span);
+
+    /// <summary>
+    /// Тик с набором препятствий; штатные и внешние реализации получают актуальный список.
+    /// Default-реализация НЕ игнорирует препятствия молча: при непустом списке она бросает
+    /// NotSupportedException, иначе внешняя реализация незаметно водила бы корабли сквозь метеориты.
+    /// </summary>
+    void Tick(TimeSpan span, IReadOnlyList<StaticMeteor>? obstacles)
+    {
+        if (obstacles is { Count: > 0 })
+        {
+            throw new NotSupportedException(
+                "Реализация движения не поддерживает препятствия: переопределите Tick(span, obstacles).");
+        }
+
+        Tick(span);
+    }
 
     ShipPosition PositionOf(MoveKey key);
 

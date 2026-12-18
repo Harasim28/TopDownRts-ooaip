@@ -35,7 +35,11 @@ public record GameSessionState(
     double ScoreTeamA,
     double ScoreTeamB,
     double HoldAllSecondsTeamA,
-    double HoldAllSecondsTeamB);
+    double HoldAllSecondsTeamB)
+{
+    public IReadOnlyList<StaticMeteor>? StaticMeteors { get; init; }
+    public IReadOnlyList<MeteorState>? FlyingMeteors { get; init; }
+}
 
 /// <summary>
 /// Числа интеграции полного хода (не режимные, не балансные): триггер боя по дальности и рассадка
@@ -99,6 +103,10 @@ public interface IGameSession
 
     /// <summary>Команда-победитель (null при ничьей, пока не решено).</summary>
     Team? Winner { get; }
+
+    BalanceConfig FleetRules { get; }
+
+    Fleet? GetFleet(PlayerId player);
 
     /// <summary>Выставить состав флота игрока (капа закупа на игрока из BalanceConfig — ошибку отдаёт реестр).</summary>
     void SetFleet(PlayerId player, IReadOnlyList<ShipUnit> ships);

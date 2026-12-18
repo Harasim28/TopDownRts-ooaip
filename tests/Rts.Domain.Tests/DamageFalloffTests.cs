@@ -10,7 +10,7 @@ public class DamageFalloffTests
     private static readonly Team TeamA = new(0);
     private static readonly Team TeamB = new(1);
 
-    private static ShipUnit Ship(string id) => new(new ShipId(id), "light", 50, 20);
+    private static ShipUnit Ship(string id) => CanonicalShip(id, "light");
 
     /// <summary>Политика с картой позиций стрелок/цель (контракты P11 проверяются по дистанциям).</summary>
     private static DamageFalloffPolicy Policy(double from, double to) =>
@@ -18,6 +18,26 @@ public class DamageFalloffTests
 
     private static double Multiplier(double distance) =>
         Policy(0, distance).ShotMultiplierOf(PA, Ship("a"), PB, Ship("b"));
+
+    [Theory]
+    [InlineData(-0.1)]
+    [InlineData(1.1)]
+    [InlineData(double.NaN)]
+    public void Некорректный_FarFloor_отклоняется(double farFloor)
+    {
+        var config = new DamageFalloffConfig { FarFloor = farFloor };
+        Assert.Throws<ArgumentOutOfRangeException>(() => new DamageFalloffPolicy(_ => ShipPosition.Zero, 300, config));
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(300)]
+    [InlineData(double.NaN)]
+    public void Некорректный_CloseRange_отклоняется(double closeRange)
+    {
+        var config = new DamageFalloffConfig { CloseRange = closeRange };
+        Assert.Throws<ArgumentOutOfRangeException>(() => new DamageFalloffPolicy(_ => ShipPosition.Zero, 300, config));
+    }
 
     [Fact]
     public void Вблизи_CloseRange_урон_полный()
@@ -64,6 +84,33 @@ public class DamageFalloffTests
         Assert.Equal(50, tick.Battle.TeamA.Ships[0].Hull);
         Assert.Equal(0, tick.HullDamageToTeamA); // в корпус ушло 4−4 = 0
         Assert.Equal(0, tick.HullDamageToTeamB);
+    }
+
+    [Fact]
+    public void По_дистанционному_спаду_ближняя_цель_получает_больше_урона()
+    {
+        var positions = new Dictionary<MoveKey, ShipPosition>
+        {
+            [new MoveKey(PA, new ShipId("a"))] = new(0, 0),
+            [new MoveKey(PB, new ShipId("near"))] = new(100, 0),
+            [new MoveKey(PB, new ShipId("far"))] = new(800, 0),
+        };
+        var movement = new FleetMovementService(new MovementConfig());
+        foreach (var (key, position) in positions)
+            movement.RegisterShip(key, "medium", position);
+        var combat = new CombatService(TestBalance.Balance);
+        combat.SetPositionProvider(movement.PositionOf);
+        combat.SetWeaponRange(1000);
+        combat.SetShotModifier(new DamageFalloffPolicy(movement.PositionOf, 1000,
+            new DamageFalloffConfig { CloseRange = 50, FarFloor = 0.1 }));
+        var battle = combat.Start(new MatchId("falloff-near-far"),
+            new Fleet(PA, TeamA, [Ship("a")]),
+            new Fleet(PB, TeamB, [Ship("near"), Ship("far")]));
+
+        var result = combat.Tick(battle);
+
+        Assert.True(result.Battle.TeamB.Ships[0].Hull < 50); // выбранная ближайшая цель получила урон
+        Assert.Equal(50, result.Battle.TeamB.Ships[1].Hull); // дальняя цель не выбрана
     }
 
     // ---- Сессия: спад через тик боёв; def null — прежнее поведение ----
@@ -119,7 +166,15 @@ public class DamageFalloffTests
 
     // ---- Волна 3.1: настройкой боя владеет точка сборки, а не сессия ----
 
-    private static ShipUnit Ship(string id, string shipClass) => new(new ShipId(id), shipClass, 50, 20);
+    private static ShipUnit Ship(string id, string shipClass) => CanonicalShip(id, shipClass);
+
+    private static ShipUnit CanonicalShip(string id, string shipClass)
+    {
+        var profile = TestBalance.Balance.ShipClasses.TryGetValue(shipClass, out var known)
+            ? known
+            : TestBalance.Balance.UnknownClassProfile;
+        return new ShipUnit(new ShipId(id), shipClass, profile.Hull, profile.Shield);
+    }
 
     /// <summary>Модификатор урона выстрела с фиксированным коэффициентом (эмуляция внешней политики).</summary>
     private sealed class FixedMultiplier : IShotDamageModifier
@@ -251,9 +306,9 @@ public class DamageFalloffTests
         TickSeconds(session, 11);
 
         // множители перемножаются: спад ×0.52 × уклонение scout ×0.7 = 0.364 → 10 × 0.364 = 3.64 → 4 в тик;
-        // щит 20 гасит 4 в тик, корпус цел (без уклонения было бы 5 в тик и корпус 45, как в тесте спада)
+        // Щит scout погасил часть начального залпа; дальнейший урон не пробил оставшийся щит.
         var target = session.GetState().Ships.First(s => s.Player == new PlayerId("p3"));
-        Assert.Equal(50, target.Hull);
+        Assert.Equal(20, target.Hull);
     }
 
     private static void TickSeconds(GameSessionService session, int ticks)

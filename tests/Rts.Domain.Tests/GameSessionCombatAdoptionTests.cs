@@ -13,6 +13,12 @@ public class GameSessionCombatAdoptionTests
     private static readonly PlayerId P4 = new("p4");
     private static readonly Team TeamA = new(0);
 
+    private static ShipUnit Ship(string id, string @class)
+    {
+        var profile = TestBalance.Balance.ShipClasses[@class];
+        return new ShipUnit(new ShipId(id), @class, profile.Hull, profile.Shield);
+    }
+
     /// <summary>Подставной бой: каждый тик возвращает НОВЫЕ экземпляры живых кораблей
     /// (клон = новый ShipUnit с текущими корпусом/щитом), volley — как у штатного CombatService
     /// (урон по корпусу после гашения щитом; мёртвые корабли не поднимаются).</summary>
@@ -95,10 +101,10 @@ public class GameSessionCombatAdoptionTests
     public void Снимок_читает_актуальный_бой_победа_объявлена_а_корабли_проигравших_погибли()
     {
         var session = NewSession();
-        session.SetFleet(P1, [new ShipUnit(new ShipId("h1"), "heavy", 150, 0)]);
-        session.SetFleet(P2, [new ShipUnit(new ShipId("h2"), "heavy", 150, 0)]);
-        session.SetFleet(P3, [new ShipUnit(new ShipId("sc"), "scout", 30, 0)]);
-        session.SetFleet(P4, [new ShipUnit(new ShipId("su"), "supply", 60, 0)]);
+        session.SetFleet(P1, [Ship("h1", "heavy")]);
+        session.SetFleet(P2, [Ship("h2", "heavy")]);
+        session.SetFleet(P3, [Ship("sc", "scout")]);
+        session.SetFleet(P4, [Ship("su", "supply")]);
         foreach (var player in new[] { P1, P2, P3, P4 })
         {
             _ = session.ConfirmFleet(player); // пары стартуют по мере подтверждений
@@ -122,8 +128,8 @@ public class GameSessionCombatAdoptionTests
         Assert.False(state.Ships.Single(s => s.Player == P4).Alive);
         Assert.Equal(0, state.Ships.Single(s => s.Player == P4).Hull);
 
-        // а живые: корпуса дожили до исхода (P1 принял два залпа P3: 150 − 20 = 130)
+        // а живые: щит профиля heavy погасил 8 урона, из оставшихся 20 корпус потерял 12
         Assert.True(state.Ships.Single(s => s.Player == P1).Alive);
-        Assert.Equal(130, state.Ships.Single(s => s.Player == P1).Hull);
+        Assert.Equal(138, state.Ships.Single(s => s.Player == P1).Hull);
     }
 }

@@ -46,6 +46,18 @@ public class PlayerRegistryTests
     }
 
     [Fact]
+    public void Повторный_Email_с_учётом_регистра_не_создаёт_неоднозначность()
+    {
+        var registry = new PlayerRegistry();
+        registry.RegisterPlayer("p1", "player@mail.ru");
+
+        Assert.Throws<InvalidOperationException>(
+            () => registry.RegisterPlayer("p2", "PLAYER@mail.ru"));
+        Assert.Equal("p1", registry.TryGetByEmail("PLAYER@mail.ru")!.PlayerId);
+        Assert.Null(registry.TryGet("p2"));
+    }
+
+    [Fact]
     public void Регистрация_с_пустым_идентификатором_отклоняется()
     {
         var registry = new PlayerRegistry();

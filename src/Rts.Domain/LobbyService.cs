@@ -28,6 +28,11 @@ public class LobbyService : IMatchmakingService
             return existing;
         }
 
+        if (_queue.Contains(player))
+        {
+            throw new InvalidOperationException("Игрок уже состоит в очереди лобби");
+        }
+
         _queue.Add(player);
         if (_queue.Count < 2)
         {
@@ -86,6 +91,11 @@ public class LobbyService : IMatchmakingService
 
     public IReadOnlyList<Match> Tick(TimeSpan elapsed)
     {
+        if (elapsed < TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(elapsed), elapsed, "Время тика не может быть отрицательным");
+        }
+
         var timedOut = new List<Match>();
 
         foreach (var entry in _entries.Where(e => e.Closed is false))

@@ -22,6 +22,18 @@ public class FleetRegistryProtectionTests
     }
 
     [Fact]
+    public void Fleet_пустой_или_с_дублирующимися_Id_не_сохраняется()
+    {
+        var registry = new FleetRegistry(TestBalance.Balance);
+
+        Assert.Throws<ArgumentException>(() => registry.SetFleet(Match, Player, []));
+        Assert.Throws<ArgumentException>(() => registry.SetFleet(Match, Player, [
+            new ShipUnit(new ShipId("same"), "light", 50, 0),
+            new ShipUnit(new ShipId("same"), "light", 50, 0)]));
+        Assert.Null(registry.TryGetFleet(Match, Player));
+    }
+
+    [Fact]
     public void Подтверждённый_флот_не_меняется_подменой_элемента_через_массив()
     {
         var fleets = NewConfirmedRegistry();

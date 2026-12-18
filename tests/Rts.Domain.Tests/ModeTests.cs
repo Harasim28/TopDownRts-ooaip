@@ -87,6 +87,13 @@ public class ModeTests
     }
 
     [Fact]
+    public void Отрицательный_интервал_захвата_отклоняется()
+    {
+        var match = NewMatch();
+        Assert.Throws<ArgumentOutOfRangeException>(() => match.Tick(Secs(-1)));
+    }
+
+    [Fact]
     public void Захват_нейтральной_базы_по_непрерывному_присутствию()
     {
         var match = NewMatch();
@@ -103,6 +110,22 @@ public class ModeTests
         Assert.Equal((Team?)TeamA, match.OwnerOf(BaseId.Central));
         Assert.Equal(0, match.CaptureProgressSeconds(BaseId.Central), 6);
         Assert.Null(match.CapturingTeamOf(BaseId.Central));
+    }
+
+    [Fact]
+    public void Смена_команды_сбрасывает_прогресс_захвата()
+    {
+        var match = NewMatch();
+        Set(match, At(BaseId.Central, TeamA, 1));
+        match.Tick(Secs(15));
+        Assert.Equal(15, match.CaptureProgressSeconds(BaseId.Central), 6);
+
+        Set(match, At(BaseId.Central, TeamB, 1));
+        match.Tick(Secs(5));
+
+        Assert.Equal((Team?)TeamB, match.CapturingTeamOf(BaseId.Central));
+        Assert.Equal(5, match.CaptureProgressSeconds(BaseId.Central), 6);
+        Assert.Null(match.OwnerOf(BaseId.Central));
     }
 
     [Fact]

@@ -20,9 +20,25 @@ public class RulesConfigTests
     // --- happy path ---
 
     [Fact]
+    public void Тик_и_лимиты_клиентского_слоя_берутся_из_правил()
+    {
+        var defaults = RulesConfig.Parse("{}");
+        Assert.Equal(500, defaults.Movement.TickIntervalMilliseconds);
+
+        var configured = RulesConfig.Parse("""{"movement":{"tickIntervalMilliseconds":750},"fleet":{"startingBudget":100,"maxShipsPerFleet":3,"maxShipsPerClass":2}}""");
+        Assert.Equal(750, configured.Movement.TickIntervalMilliseconds);
+        Assert.Equal(3, configured.Fleet.MaxShipsPerFleet);
+        Assert.Equal(2, configured.Fleet.MaxShipsPerClass);
+    }
+
+    [Fact]
     public void Эталонный_файл_даёт_дефолтные_правила_движение_и_рейтинг()
     {
         var config = RulesConfig.Load("rules.example.json");
+        Assert.Equal(100, config.Fleet.PurchaseCapPoints);
+        Assert.Equal(30, config.Fleet.ShipClasses["medium"].Cost);
+        Assert.Equal(20, config.Fleet.ShipClasses["light"].Cost);
+        Assert.Equal(10, config.Fleet.ShipClasses["scout"].Cost);
 
         var expectedMode = HostRuleSet.Default();
         Assert.Equal(expectedMode.Mode, config.Mode.Mode);
@@ -43,6 +59,7 @@ public class RulesConfigTests
         Assert.Equal(expectedMovement.AfterburnerFuelPerSecond, config.Movement.AfterburnerFuelPerSecond);
         Assert.Equal(expectedMovement.FuelCapacity, config.Movement.FuelCapacity);
         Assert.Equal(expectedMovement.FuelRegenPerSecond, config.Movement.FuelRegenPerSecond);
+        Assert.Equal(expectedMovement.ShipClearanceRadius, config.Movement.ShipClearanceRadius);
 
         // словари — поэлементно, без опоры на семантику сравнения словарей в xunit
         Assert.Equal(expectedMovement.BasePoints.Count, config.Movement.BasePoints.Count);
@@ -68,6 +85,40 @@ public class RulesConfigTests
         Assert.Equal(expectedRating.NoviceGamesThreshold, config.Rating.NoviceGamesThreshold);
         Assert.Equal(expectedRating.MasterRatingThreshold, config.Rating.MasterRatingThreshold);
         Assert.Equal(expectedRating.DrawScore, config.Rating.DrawScore);
+    }
+
+    [Theory]
+    [InlineData("startingBudget", 0)]
+    [InlineData("startingBudget", 10001)]
+    [InlineData("medium", 0)]
+    [InlineData("medium", 10001)]
+    [InlineData("light", -2)]
+    [InlineData("scout", 10001)]
+    public void Fleet_JSON_rejects_nonpositive_or_excessive_values(string key, int value)
+    {
+        var json = key == "startingBudget"
+            ? $"{{ \"fleet\": {{ \"startingBudget\": {value} }} }}"
+            : $"{{ \"fleet\": {{ \"prices\": {{ \"{key}\": {value} }} }} }}";
+        Assert.Throws<RulesConfigException>(() => RulesConfig.Parse(json));
+    }
+
+    [Fact]
+    public void Fleet_JSON_updates_domain_class_prices()
+    {
+        var config = RulesConfig.Parse("""{ "fleet": { "startingBudget": 75, "prices": { "medium": 25, "light": 15, "scout": 5 } } }""");
+        Assert.Equal(75, config.Fleet.PurchaseCapPoints);
+        Assert.Equal(25, config.Fleet.ShipClasses["medium"].Cost);
+        Assert.Equal(15, config.Fleet.ShipClasses["light"].Cost);
+        Assert.Equal(5, config.Fleet.ShipClasses["scout"].Cost);
+    }
+
+    [Fact]
+    public void Радиус_клиренса_поддерживает_дефолт_и_валидацию()
+    {
+        Assert.Equal(10, RulesConfig.Parse("{}").Movement.ShipClearanceRadius);
+        Assert.Equal(25, RulesConfig.Parse("""{ "movement": { "shipClearanceRadius": 25 } }""").Movement.ShipClearanceRadius);
+        Assert.Throws<RulesConfigException>(() => RulesConfig.Parse("""{ "movement": { "shipClearanceRadius": -1 } }"""));
+        Assert.Throws<RulesConfigException>(() => RulesConfig.Parse("""{ "movement": { "shipClearanceRadius": 101 } }"""));
     }
 
     [Fact]
@@ -167,6 +218,36 @@ public class RulesConfigTests
     }
 
     /// <summary>Валидация JSON: переполнение double (1e400) отклоняется с путём поля.</summary>
+    [Theory]
+    [InlineData("""{ "movement": { "meteorStaticCount": 501 } }""", "movement.meteorStaticCount")]
+    [InlineData("""{ "movement": { "meteorSpawnIntervalSeconds": 1e-20 } }""", "movement.meteorSpawnIntervalSeconds")]
+    public void Ограничения_метеоритов_проверяются_с_путём(string json, string path)
+    {
+        var exception = Assert.Throws<RulesConfigException>(() => RulesConfig.Parse(json));
+        Assert.Contains(path, exception.Message);
+    }
+
+    [Theory]
+    [InlineData("""{ "movement": { "meteorMinSpeed": 200, "meteorMaxSpeed": 100 } }""", "movement.meteorMaxSpeed")]
+    [InlineData("""{ "movement": { "meteorMinFlightRadius": 30, "meteorMaxFlightRadius": 10 } }""", "movement.meteorMaxFlightRadius")]
+    [InlineData("""{ "movement": { "meteorDamage": 0 } }""", "movement.meteorDamage")]
+    [InlineData("""{ "movement": { "meteorFlightRadius": 0 } }""", "movement.meteorFlightRadius")]
+    public void Максимум_диапазона_метеорита_меньше_минимума_отклоняется(string json, string path)
+    {
+        var exception = Assert.Throws<RulesConfigException>(() => RulesConfig.Parse(json));
+        Assert.Contains(path, exception.Message);
+    }
+
+    [Fact]
+    public void Старые_поля_скорости_и_радиуса_остаются_рабочими_как_значения_диапазона()
+    {
+        var config = RulesConfig.Parse("""{ "movement": { "meteorSpeed": 99, "meteorFlightRadius": 17 } }""").Movement;
+        Assert.Equal(99, config.MeteorMinSpeed);
+        Assert.Equal(99, config.MeteorMaxSpeed);
+        Assert.Equal(17, config.MeteorMinFlightRadius);
+        Assert.Equal(17, config.MeteorMaxFlightRadius);
+    }
+
     [Fact]
     public void Число_1e400_в_mapWidth_отклоняется_с_путём()
     {
@@ -238,6 +319,24 @@ public class RulesConfigTests
     }
 
     // --- ошибки файла ---
+
+    [Theory]
+    [InlineData("meteorStaticCount", "-1")]
+    [InlineData("meteorStaticCount", "501")]
+    [InlineData("meteorSpawnIntervalSeconds", "1e-20")]
+    [InlineData("meteorRadius", "-1")]
+    [InlineData("meteorRadius", "1e400")]
+    [InlineData("meteorDamage", "-1")]
+    [InlineData("meteorDamage", "1e400")]
+    [InlineData("meteorSpeed", "-1")]
+    [InlineData("meteorSpeed", "0")]
+    [InlineData("meteorSpawnIntervalSeconds", "0")]
+    [InlineData("meteorFlightRadius", "-1")]
+    public void Неверные_правила_метеоритов_отклоняются(string property, string value)
+    {
+        var ex = Assert.Throws<RulesConfigException>(() => RulesConfig.Parse($"{{ \"movement\": {{ \"{property}\": {value} }} }}"));
+        Assert.Contains(property, ex.Message);
+    }
 
     [Fact]
     public void Отсутствующий_файл_даёт_RulesConfigException_а_не_FileNotFoundException()

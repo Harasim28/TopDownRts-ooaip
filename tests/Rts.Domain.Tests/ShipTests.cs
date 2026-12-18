@@ -29,15 +29,29 @@ public class ShipTests
     private static ShipUnit[] Compose(params ShipUnit[][] parts) => parts.SelectMany(p => p).ToArray();
 
     [Fact]
+    public void Избыточный_урон_не_опускает_корпус_ниже_нуля()
+    {
+        var combat = new CombatService(TestBalance.Balance);
+        var battle = combat.Start(new MatchId("m1"),
+            new Fleet(new PlayerId("a"), new Team(0), [new ShipUnit(new ShipId("a1"), "light", 10, 0)]),
+            new Fleet(new PlayerId("b"), new Team(1), [new ShipUnit(new ShipId("b1"), "light", 10, 0)]));
+
+        var tick = combat.Tick(battle);
+
+        Assert.Equal(0, tick.Battle.TeamB.Ships[0].Hull);
+        Assert.Equal(0, tick.Battle.TeamA.Ships[0].Hull);
+    }
+
+    [Fact]
     public void Профили_шести_классов_дают_числа_закупа()
     {
         Assert.Equal(6, Balance.ShipClasses.Count);
 
-        Assert.Equal(5, Balance.ShipClasses["light"].Cost);
+        Assert.Equal(20, Balance.ShipClasses["light"].Cost);
         Assert.Equal(50, Balance.ShipClasses["light"].Hull);
         Assert.Equal(20, Balance.ShipClasses["light"].Shield);
 
-        Assert.Equal(8, Balance.ShipClasses["medium"].Cost);
+        Assert.Equal(30, Balance.ShipClasses["medium"].Cost);
         Assert.Equal(80, Balance.ShipClasses["medium"].Hull);
         Assert.Equal(40, Balance.ShipClasses["medium"].Shield);
 
@@ -49,7 +63,7 @@ public class ShipTests
         Assert.Equal(70, Balance.ShipClasses["support"].Hull);
         Assert.Equal(50, Balance.ShipClasses["support"].Shield);
 
-        Assert.Equal(4, Balance.ShipClasses["scout"].Cost);
+        Assert.Equal(10, Balance.ShipClasses["scout"].Cost);
         Assert.Equal(30, Balance.ShipClasses["scout"].Hull);
         Assert.Equal(10, Balance.ShipClasses["scout"].Shield);
 
@@ -59,28 +73,66 @@ public class ShipTests
     }
 
     [Fact]
+    public void Пустой_флот_не_принимается()
+    {
+        var registry = TestDomain.Factory.CreateFleetRegistry(Balance);
+        Assert.Throws<ArgumentException>(() => registry.SetFleet(new MatchId("empty"), new PlayerId("a"), Array.Empty<ShipUnit>()));
+    }
+
+    [Fact]
+    public void Флот_не_может_превысить_лимит_кораблей_одного_класса_или_общий()
+    {
+        var registry = TestDomain.Factory.CreateFleetRegistry(Balance);
+        var match = new MatchId("limits");
+        var player = new PlayerId("a");
+        Assert.Throws<InvalidOperationException>(() => registry.SetFleet(match, player,
+            Compose(Repeat("support", 2), Repeat("light", 7))));
+        Assert.Throws<InvalidOperationException>(() => registry.SetFleet(match, player,
+            Compose(Repeat("support", 2), Repeat("light", 6), Repeat("scout", 5))));
+    }
+
+    [Fact]
+    public void Цена_закупки_используется_доменом_а_не_только_UI()
+    {
+        var config = Balance with
+        {
+            PurchaseCapPoints = 40,
+            ShipClasses = Balance.ShipClasses.ToDictionary(pair => pair.Key,
+                pair => pair.Key == "medium" ? pair.Value with { Cost = 40 } : pair.Value, StringComparer.Ordinal),
+        };
+        var registry = TestDomain.Factory.CreateFleetRegistry(config);
+        Assert.Throws<InvalidOperationException>(() => registry.SetFleet(new MatchId("price"), new PlayerId("a"),
+            Compose(Repeat("medium", 1), Repeat("light", 2))));
+    }
+
+    [Fact]
     public void Состав_из_классов_в_пределах_капы_принимается()
     {
         var fleets = TestDomain.Factory.CreateFleetRegistry(Balance);
         var matchId = new MatchId("m1");
         var player = new PlayerId("a");
-        var ships = Compose(Repeat("medium", 3), Repeat("light", 1), Repeat("scout", 1)); // 24+5+4=33 < 100
+        var ships = Compose(Repeat("medium", 1), Repeat("light", 1), Repeat("scout", 1)); // 30+20+10=60 < 100
 
         fleets.SetFleet(matchId, player, ships);
 
         var fleet = fleets.TryGetFleet(matchId, player);
         Assert.NotNull(fleet);
-        Assert.Equal(5, fleet!.Ships.Count);
+        Assert.Equal(3, fleet!.Ships.Count);
         Assert.Equal("medium", fleet.Ships[0].Class);
     }
 
     [Fact]
     public void Ровно_на_границе_сто_очков_принимается()
     {
-        var fleets = TestDomain.Factory.CreateFleetRegistry(Balance);
         var matchId = new MatchId("m1");
         var player = new PlayerId("a");
-        var ships = Compose(Repeat("support", 2), Repeat("medium", 10)); // 2*10+10*8 = ровно 100
+        var config = Balance with { PurchaseCapPoints = 100 };
+        var fleets = TestDomain.Factory.CreateFleetRegistry(config with
+        {
+            ShipClasses = config.ShipClasses.ToDictionary(pair => pair.Key,
+                pair => pair.Value with { Cost = pair.Key == "medium" ? 20 : pair.Key == "light" ? 20 : pair.Value.Cost }, StringComparer.Ordinal),
+        });
+        var ships = Compose(Repeat("medium", 3), Repeat("light", 2)); // 3*20+2*20 = ровно 100
 
         fleets.SetFleet(matchId, player, ships);
 
@@ -93,7 +145,7 @@ public class ShipTests
         var fleets = TestDomain.Factory.CreateFleetRegistry(Balance);
         var matchId = new MatchId("m1");
         var player = new PlayerId("a");
-        var ships = Compose(Repeat("medium", 12), Repeat("light", 1)); // 96+5 = 101 > 100
+        var ships = Compose(Repeat("medium", 3), Repeat("light", 1)); // 110 > 100
 
         Assert.Throws<InvalidOperationException>(() => fleets.SetFleet(matchId, player, ships));
 
@@ -107,7 +159,7 @@ public class ShipTests
         var matchId = new MatchId("m1");
         var a = new PlayerId("a");
         var b = new PlayerId("b");
-        var full = Compose(Repeat("support", 2), Repeat("medium", 10)); // по 100 каждому
+        var full = Compose(Repeat("medium", 1), Repeat("light", 1), Repeat("scout", 1)); // по 60 каждому
 
         fleets.SetFleet(matchId, a, full);
         fleets.SetFleet(matchId, b, full);
@@ -115,10 +167,10 @@ public class ShipTests
 
         // попытка b залезть за капу отклоняется и не задевает ни a, ни прежний состав b
         Assert.Throws<InvalidOperationException>(() =>
-            fleets.SetFleet(matchId, b, Compose(Repeat("medium", 12), Repeat("light", 1))));
+            fleets.SetFleet(matchId, b, Compose(Repeat("medium", 3), Repeat("light", 1))));
 
         Assert.True(fleets.IsConfirmed(matchId, a)); // подтверждение a не сброшено чужим отказом
-        Assert.Equal(12, fleets.TryGetFleet(matchId, b)!.Ships.Count); // у b остался прежний состав на 100
+        Assert.Equal(3, fleets.TryGetFleet(matchId, b)!.Ships.Count); // у b остался прежний состав на 60
     }
 
     [Fact]
@@ -128,11 +180,11 @@ public class ShipTests
         var matchId = new MatchId("m1");
         var player = new PlayerId("a");
 
-        fleets.SetFleet(matchId, player, Repeat("light", 1)); // 5 очков
+        fleets.SetFleet(matchId, player, Repeat("light", 1)); // 20 очков
         fleets.ConfirmFleet(matchId, player);
         Assert.True(fleets.IsConfirmed(matchId, player));
 
-        fleets.SetFleet(matchId, player, Repeat("heavy", 2)); // 24 очка — дороже, но в капе
+        fleets.SetFleet(matchId, player, Repeat("heavy", 2)); // класс heavy не дороже закупочной капы
 
         Assert.False(fleets.IsConfirmed(matchId, player)); // правка состава требует повторного подтверждения
         Assert.Equal("heavy", fleets.TryGetFleet(matchId, player)!.Ships[0].Class);
@@ -149,7 +201,7 @@ public class ShipTests
         var fleets = TestDomain.Factory.CreateFleetRegistry(Balance);
         var matchId = new MatchId("m1");
         var player = new PlayerId("a");
-        var ships = RepeatUnknown(10); // 10 * Cost(10) = ровно 100
+        var ships = RepeatUnknown(6); // лимит кораблей одного класса
 
         fleets.SetFleet(matchId, player, ships);
 
@@ -169,9 +221,31 @@ public class ShipTests
     }
 
     [Fact]
+    public void Несоответствие_профилю_отклоняется_без_изменения_флота_и_подтверждения()
+    {
+        var fleets = TestDomain.Factory.CreateFleetRegistry(Balance);
+        var matchId = new MatchId("canonical-profile");
+        var player = new PlayerId("a");
+        var canonicalScout = Ship("scout", "scout");
+        fleets.SetFleet(matchId, player, [canonicalScout]);
+        fleets.ConfirmFleet(matchId, player);
+
+        var overpoweredScout = new ShipUnit(new ShipId("overpowered"), "scout",
+            canonicalScout.MaxHull + 1, canonicalScout.MaxShield + 1);
+        var emptyMatch = new MatchId("invalid-initial-profile");
+        Assert.Throws<ArgumentException>(() => fleets.SetFleet(emptyMatch, player, [overpoweredScout]));
+        Assert.Null(fleets.TryGetFleet(emptyMatch, player));
+
+        Assert.Throws<ArgumentException>(() => fleets.SetFleet(matchId, player, [overpoweredScout]));
+        var retained = Assert.Single(fleets.TryGetFleet(matchId, player)!.Ships);
+        Assert.Equal(canonicalScout, retained);
+        Assert.True(fleets.IsConfirmed(matchId, player));
+    }
+
+    [Fact]
     public void Изменение_исходного_списка_после_SetFleet_не_меняет_флот()
     {
-        var config = Balance with { PurchaseCapPoints = 5 };
+        var config = Balance with { PurchaseCapPoints = 20, LightShipPrice = 5, ShipClasses = Balance.ShipClasses.ToDictionary(pair => pair.Key, pair => pair.Key == "light" ? pair.Value with { Cost = 5 } : pair.Value, StringComparer.Ordinal) };
         var fleets = TestDomain.Factory.CreateFleetRegistry(config);
         var matchId = new MatchId("m1");
         var player = new PlayerId("a");
@@ -189,15 +263,15 @@ public class ShipTests
     [Fact]
     public void Капа_берётся_из_конфига_а_не_из_кода()
     {
-        var config = Balance with { PurchaseCapPoints = 20 }; // компактная капа для сценария
+        var config = Balance with { PurchaseCapPoints = 40, MediumShipPrice = 10, ShipClasses = Balance.ShipClasses.ToDictionary(pair => pair.Key, pair => pair.Key == "medium" ? pair.Value with { Cost = 10 } : pair.Value, StringComparer.Ordinal) }; // компактная капа для сценария
         var fleets = TestDomain.Factory.CreateFleetRegistry(config);
         var matchId = new MatchId("m1");
         var player = new PlayerId("a");
 
-        fleets.SetFleet(matchId, player, Repeat("medium", 2)); // 16 < 20
+        fleets.SetFleet(matchId, player, Repeat("medium", 4)); // 40 очков
         Assert.NotNull(fleets.TryGetFleet(matchId, player));
 
         Assert.Throws<InvalidOperationException>(() =>
-            fleets.SetFleet(matchId, player, Repeat("medium", 3))); // 24 > 20
+            fleets.SetFleet(matchId, player, Repeat("medium", 5))); // 50 > 40
     }
 }

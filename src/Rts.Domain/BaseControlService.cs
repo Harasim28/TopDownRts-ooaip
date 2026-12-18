@@ -118,8 +118,13 @@ public sealed class BaseControlService : IBaseControlService
 
             if (teamsInZone.Count == 1 && state.Owner != teamsInZone[0])
             {
+                if (state.CapturingTeam != teamsInZone[0])
+                {
+                    state.CaptureProgressSeconds = 0;
+                    state.CapturingTeam = teamsInZone[0];
+                }
+
                 state.CaptureProgressSeconds += span.TotalSeconds;
-                state.CapturingTeam = teamsInZone[0];
 
                 if (state.CaptureProgressSeconds >= _rules.CaptureSeconds)
                 {
