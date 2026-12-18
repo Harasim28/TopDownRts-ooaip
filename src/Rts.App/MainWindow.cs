@@ -87,6 +87,9 @@ internal sealed class MainWindow : Window
         sidebar.Children.Add(_lobby);
         sidebar.Children.Add(new TextBlock { Text = "Флот", FontSize = 20, FontWeight = FontWeight.Bold });
         sidebar.Children.Add(_selectionHint);
+        // Единственная подписка выбора корабля из списка: раньше перецеплялась при каждом
+        // обновлении из UpdateShipList, после первого фикса исчезла совсем — клики молчали.
+        _ships.SelectionChanged += OnShipListSelectionChanged;
         sidebar.Children.Add(_ships);
         sidebar.Children.Add(_cursor);
         sidebar.Children.Add(new TextBlock
