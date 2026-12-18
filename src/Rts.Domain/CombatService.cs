@@ -27,37 +27,48 @@ public class CombatService : ICombatService, ICombatShotTuning
             return new BattleTickResult(battle, 0, 0);
         }
 
-        var damageToB = ApplyVolley(battle.TeamA, battle.TeamB);
-        var damageToA = ApplyVolley(battle.TeamB, battle.TeamA);
+        var volleyFromA = CalculateVolley(battle.TeamA, battle.TeamB);
+        var volleyFromB = CalculateVolley(battle.TeamB, battle.TeamA);
+        var damageToB = ApplyVolley(volleyFromA);
+        var damageToA = ApplyVolley(volleyFromB);
 
         return new BattleTickResult(battle, damageToA, damageToB);
     }
 
-    /// <summary>Нанести выстрел живых кораблей attacker по первому живому кораблю defender. Возвращает урон по корпусу.</summary>
-    private int ApplyVolley(Fleet attacker, Fleet defender)
+    private sealed record Volley(ShipUnit Target, int Damage);
+
+    /// <summary>Снимок залпа по первому живому кораблю противника на начало тика.</summary>
+    private Volley? CalculateVolley(Fleet attacker, Fleet defender)
     {
         if (attacker.IsWiped || defender.IsWiped)
         {
-            return 0;
+            return null;
         }
 
         var target = defender.Ships.First(s => !s.Destroyed);
         var damage = attacker.Ships.Count(s => !s.Destroyed) * _config.BaseDamagePerTick;
         if (_shotModifier is not null)
         {
-            // множитель считается ПО каждому выстрелу (спад от дистанции — дистанция стрелок→цель,
-            // уклонение — класс цели); щит гасит за один тик не больше, чем нанесено
             damage = (int)Math.Round(
                 attacker.Ships.Where(s => !s.Destroyed)
                     .Sum(ship => _config.BaseDamagePerTick * _shotModifier.ShotMultiplierOf(attacker.Owner, ship, defender.Owner, target)),
                 MidpointRounding.AwayFromZero);
         }
 
-        // щит гасит за один тик не больше, чем нанесено (урон ниже регламента гашения — P11-спад):
-        // дефолтная ветка (damage = n×Base = 10 > 6) даёт ровно прежние числа
-        var absorbed = Math.Min(Math.Min(_config.ShieldAbsorbsPerTick, damage), Math.Max(0, target.Shield));
-        var damageToHull = damage - absorbed;
-        target.ApplyDamage(damage, absorbed);
+        return new Volley(target, damage);
+    }
+
+    /// <summary>Применить рассчитанный залп и вернуть фактический урон по корпусу.</summary>
+    private int ApplyVolley(Volley? volley)
+    {
+        if (volley is null)
+        {
+            return 0;
+        }
+
+        var absorbed = Math.Min(Math.Min(_config.ShieldAbsorbsPerTick, volley.Damage), Math.Max(0, volley.Target.Shield));
+        var damageToHull = Math.Min(volley.Damage - absorbed, Math.Max(0, volley.Target.Hull));
+        volley.Target.ApplyDamage(volley.Damage, absorbed);
         return damageToHull;
     }
 }

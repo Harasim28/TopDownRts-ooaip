@@ -17,7 +17,35 @@ public class GameSessionTests
 
     private static MovementConfig Cfg => MovementConfig.Default();
 
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(double.NaN)]
+    public void Конфигурация_движения_отклоняет_невалидный_расход_форсажа(double fuelPerSecond)
+    {
+        var config = new MovementConfig { AfterburnerFuelPerSecond = fuelPerSecond };
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => new FleetMovementService(config));
+    }
+
     // ---- Карта и движение (кадр 4a): через карты/движение домена, числа — из MovementConfig ----
+
+    [Fact]
+    public void Форсаж_при_частичном_остатке_топлива_снижает_скорость_до_конца_тика()
+    {
+        var config = new MovementConfig { FuelCapacity = 5, AfterburnerFuelPerSecond = 10, FuelRegenPerSecond = 0 };
+        var movement = new FleetMovementService(config);
+        var key = new MoveKey(P1, new ShipId("partial-fuel"));
+        movement.RegisterShip(key, "heavy", ShipPosition.Zero);
+        movement.SetPath(key, [new Waypoint(new ShipPosition(1000, 0), Afterburner: true)]);
+
+        movement.Tick(TimeSpan.FromSeconds(1));
+
+        var baseSpeed = config.BaseSpeedUnitsPerSecond * config.ClassSpeedMultipliers["heavy"];
+        var boostSpeed = baseSpeed * config.AfterburnerSpeedMultiplier;
+        var expected = boostSpeed * 0.5 + baseSpeed * 0.5;
+        Assert.Equal(expected, movement.PositionOf(key).X, 6);
+        Assert.Equal(0, movement.FuelOf(key));
+    }
 
     [Fact]
     public void Дефолтная_карта_определяет_зоны_баз_по_точкам_и_радиусу_из_конфига()
@@ -208,6 +236,20 @@ public class GameSessionTests
     private static ShipId S(string id) => new(id);
 
     [Fact]
+    public void Повторяющийся_участник_комнаты_не_принимается_в_сессию()
+    {
+        var rooms = new RoomService();
+        var room = rooms.CreateRoom(P1).Room.Id;
+        rooms.Join(room, P2);
+        rooms.Join(room, P3);
+        rooms.Join(room, P4);
+        var participants = new PlayerId[] { P1, P2, P3, P1 };
+
+        Assert.Throws<InvalidOperationException>(() => new GameSessionService(
+            room, participants, HostRuleSet.Default()));
+    }
+
+    [Fact]
     public void Полный_ход_от_комнаты_до_MatchStarted_спавнит_восемь_кораблей_у_домашних_баз()
     {
         var session = NewSession();
@@ -235,6 +277,17 @@ public class GameSessionTests
         // лобби-фаза прошла честно: оба матча собраны и в BothReady
         Assert.Equal(ReadyState.BothReady, session.Lobby.TryGetMatch(P1)!.State);
         Assert.Equal(ReadyState.BothReady, session.Lobby.TryGetMatch(P4)!.State);
+    }
+
+    [Fact]
+    public void Коллекции_команд_нельзя_привести_к_изменяемому_внутреннему_списку()
+    {
+        var session = NewSession();
+
+        Assert.IsNotType<List<PlayerId>>(session.TeamAPlayers);
+        Assert.IsNotType<List<PlayerId>>(session.TeamBPlayers);
+        Assert.Equal(new[] { P1, P2 }, session.TeamAPlayers);
+        Assert.Equal(new[] { P3, P4 }, session.TeamBPlayers);
     }
 
     [Fact]
@@ -414,7 +467,7 @@ public class GameSessionTests
     }
 
     [Fact]
-    public void Уничтожение_обеих_пар_противника_даёт_победу_A_и_рейтинг_плюс15_минус10()
+    public void Взаимное_уничтожение_последних_кораблей_даёт_ничью_без_рейтинга()
     {
         var session = NewSession();
         foreach (var player in new[] { P1, P2, P3, P4 })
@@ -430,29 +483,19 @@ public class GameSessionTests
         }
 
         TickUntil(session, () => session.IsOver, 30);
-        Assert.Equal(SessionOutcome.TeamAWon, session.Outcome);
-        Assert.Equal(TeamA, session.Winner);
+        Assert.Equal(SessionOutcome.Draw, session.Outcome);
+        Assert.Null(session.Winner);
 
         var state = session.GetState();
-        Assert.True(state.Ships.Where(s => s.Player == P3 || s.Player == P4).All(s => !s.Alive), "флоты B уничтожены");
-        Assert.True(state.Ships.Where(s => s.Player == P1 || s.Player == P2).Any(s => s.Alive), "у A остались корабли");
+        Assert.True(state.Ships.All(s => !s.Alive), "взаимные залпы уничтожили все корабли обеих сторон");
 
-        // рейтинг «как есть»: у каждого игрока ровно одна запись (±15/−10, победа/поражение)
-        var balance = TestBalance.Balance;
-        foreach (var winner in new[] { P1, P2 })
+        // при ничьей плоская схема рейтинга не пишет побед/поражений
+        foreach (var player in new[] { P1, P2, P3, P4 })
         {
-            var rating = session.Ratings.GetOrCreate(winner);
-            Assert.Equal(balance.RatingWinPoints, rating.Points);
-            Assert.Equal(1, rating.Wins);
-            Assert.Equal(0, rating.Losses);
-        }
-
-        foreach (var loser in new[] { P3, P4 })
-        {
-            var rating = session.Ratings.GetOrCreate(loser);
-            Assert.Equal(-balance.RatingLosePoints, rating.Points);
+            var rating = session.Ratings.GetOrCreate(player);
+            Assert.Equal(0, rating.Points);
             Assert.Equal(0, rating.Wins);
-            Assert.Equal(1, rating.Losses);
+            Assert.Equal(0, rating.Losses);
         }
     }
 
@@ -491,7 +534,7 @@ public class GameSessionTests
     }
 
     [Fact]
-    public void После_исхода_сессия_замерзает_и_рейтинг_не_дописывается()
+    public void После_ничьей_сессия_замерзает_и_рейтинг_не_дописывается()
     {
         var session = NewSession();
         foreach (var player in new[] { P1, P2, P3, P4 })
@@ -506,7 +549,7 @@ public class GameSessionTests
         }
 
         TickUntil(session, () => session.IsOver, 30);
-        Assert.Equal(SessionOutcome.TeamAWon, session.Outcome);
+        Assert.Equal(SessionOutcome.Draw, session.Outcome);
         var before = SessionSnapshot(session);
 
         TickSeconds(session, 10);
@@ -517,7 +560,7 @@ public class GameSessionTests
         Assert.Throws<InvalidOperationException>(() => session.ConfirmFleet(P2));
 
         var after = SessionSnapshot(session);
-        Assert.Equal(SessionOutcome.TeamAWon, after.Outcome); // исход не меняется
+        Assert.Equal(SessionOutcome.Draw, after.Outcome); // исход не меняется
         Assert.Equal(before.Outcome, after.Outcome);
         Assert.Equal<IEnumerable<(ShipId, ShipPosition, double, bool)>>(before.Ships, after.Ships);
         Assert.Equal<IEnumerable<(BaseId, Team?, Team?, double)>>(before.Bases, after.Bases);
@@ -526,12 +569,14 @@ public class GameSessionTests
         Assert.Equal(before.HoldA, after.HoldA);
         Assert.Equal(before.HoldB, after.HoldB);
 
-        // рейтинг записан однократно, «как есть» (±15/−10)
-        var balance = TestBalance.Balance;
-        Assert.Equal((1, 0), (session.Ratings.GetOrCreate(P1).Wins, session.Ratings.GetOrCreate(P1).Losses));
-        Assert.Equal(balance.RatingWinPoints, session.Ratings.GetOrCreate(P1).Points);
-        Assert.Equal(1, session.Ratings.GetOrCreate(P3).Losses); // запись не продублирована
-        Assert.Equal(-balance.RatingLosePoints, session.Ratings.GetOrCreate(P4).Points);
+        // ничья не записывает победы/поражения, в том числе после дополнительных тиков
+        foreach (var player in new[] { P1, P2, P3, P4 })
+        {
+            var rating = session.Ratings.GetOrCreate(player);
+            Assert.Equal(0, rating.Points);
+            Assert.Equal(0, rating.Wins);
+            Assert.Equal(0, rating.Losses);
+        }
     }
 
     private static (List<(ShipId, ShipPosition, double, bool)> Ships, List<(BaseId, Team?, Team?, double)> Bases,

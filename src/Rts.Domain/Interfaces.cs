@@ -81,7 +81,7 @@ public record ShipUnit
         ArgumentOutOfRangeException.ThrowIfNegative(shieldAbsorption);
         var absorbed = Math.Min(shieldAbsorption, Shield);
         Shield -= absorbed;
-        Hull -= damage - absorbed;
+        Hull = Math.Max(0, Hull - (damage - absorbed));
     }
 
     /// <summary>Такт лечения (спец-роль support): корпус растёт, но строго до MaxHull; мёртвый не поднимается.</summary>

@@ -31,6 +31,20 @@ public class ClassRolesTests
     // ---- 1. Ауры support/supply (сервисный уровень) ----
 
     [Fact]
+    public void Дробное_лечение_накапливается_между_тиками()
+    {
+        var policy = new ClassRolesService(new ClassRolesConfig { SupportHealPerSecond = 1 });
+        var support = Unit("support", 0, "s1", "support", new ShipPosition(0, 0), hull: 50);
+        var wounded = Unit("wounded", 0, "s2", "light", new ShipPosition(0, 0), hull: 20);
+
+        var first = policy.Tick(new ClassRolesTick(TimeSpan.FromMilliseconds(400), [support, wounded]));
+        var second = policy.Tick(new ClassRolesTick(TimeSpan.FromMilliseconds(600), [support, wounded]));
+
+        Assert.Empty(first.Applied);
+        Assert.Equal(1, Assert.Single(second.Applied).HullHealed);
+    }
+
+    [Fact]
     public void Саппорт_лечит_только_живых_союзников_в_радиусе()
     {
         var support = Unit("sup", 0, "s1", "support", new ShipPosition(0, 0), hull: 40, maxHull: 70);

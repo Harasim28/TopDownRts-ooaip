@@ -54,6 +54,28 @@ public class LobbyTests
     }
 
     [Fact]
+    public void Повторный_вход_в_очередь_отклоняется_и_не_создаёт_матч_сам_с_собой()
+    {
+        var lobby = TestDomain.Factory.CreateLobby(TestBalance.Balance);
+        var player = new PlayerId("a");
+
+        Assert.Null(lobby.Join(player));
+        Assert.Throws<InvalidOperationException>(() => lobby.Join(player));
+        var match = lobby.Join(new PlayerId("b"));
+        Assert.NotNull(match);
+        Assert.Equal(player, match!.A);
+        Assert.Equal(new PlayerId("b"), match.B);
+        Assert.NotEqual(match.A, match.B);
+    }
+
+    [Fact]
+    public void Отрицательное_время_лобби_отклоняется()
+    {
+        var lobby = TestDomain.Factory.CreateLobby(TestBalance.Balance);
+        Assert.Throws<ArgumentOutOfRangeException>(() => lobby.Tick(TimeSpan.FromSeconds(-1)));
+    }
+
+    [Fact]
     public void Обычный_одиночный_вход_без_матча()
     {
         var lobby = TestDomain.Factory.CreateLobby(TestBalance.Balance);

@@ -63,6 +63,51 @@ public sealed class FleetMovementService : IFleetMovementService
     public FleetMovementService(MovementConfig? config = null)
     {
         _config = config ?? MovementConfig.Default();
+        ValidateConfig(_config);
+    }
+
+    private static void ValidateConfig(MovementConfig config)
+    {
+        RequireFinitePositive(config.MapWidth, nameof(config.MapWidth));
+        RequireFinitePositive(config.MapHeight, nameof(config.MapHeight));
+        RequireFinitePositive(config.BaseZoneRadius, nameof(config.BaseZoneRadius));
+        RequireFinitePositive(config.BaseSpeedUnitsPerSecond, nameof(config.BaseSpeedUnitsPerSecond));
+        if (config.BaseZoneRadius > Math.Min(config.MapWidth, config.MapHeight) / 2)
+        {
+            throw new ArgumentOutOfRangeException(nameof(config.BaseZoneRadius), "Радиус зоны не может превышать половину размера карты");
+        }
+        RequireFinitePositive(config.UnknownClassSpeedMultiplier, nameof(config.UnknownClassSpeedMultiplier));
+        RequireFinitePositive(config.AfterburnerSpeedMultiplier, nameof(config.AfterburnerSpeedMultiplier));
+        RequireFinitePositive(config.AfterburnerFuelPerSecond, nameof(config.AfterburnerFuelPerSecond));
+        RequireFinitePositive(config.FuelCapacity, nameof(config.FuelCapacity));
+        if (!double.IsFinite(config.FuelRegenPerSecond) || config.FuelRegenPerSecond < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(config.FuelRegenPerSecond));
+        }
+
+        ArgumentNullException.ThrowIfNull(config.BasePoints);
+        ArgumentNullException.ThrowIfNull(config.ClassSpeedMultipliers);
+        foreach (var (shipClass, multiplier) in config.ClassSpeedMultipliers)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(shipClass);
+            RequireFinitePositive(multiplier, nameof(config.ClassSpeedMultipliers));
+        }
+        foreach (var (baseId, point) in config.BasePoints)
+        {
+            if (!Enum.IsDefined(baseId) || !double.IsFinite(point.X) || !double.IsFinite(point.Y)
+                || point.X < 0 || point.X > config.MapWidth || point.Y < 0 || point.Y > config.MapHeight)
+            {
+                throw new ArgumentOutOfRangeException(nameof(config.BasePoints), "Базы должны лежать внутри конечной карты");
+            }
+        }
+    }
+
+    private static void RequireFinitePositive(double value, string name)
+    {
+        if (!double.IsFinite(value) || value <= 0)
+        {
+            throw new ArgumentOutOfRangeException(name, value, "Значение должно быть конечным и положительным");
+        }
     }
 
     public void RegisterShip(MoveKey key, string shipClass, ShipPosition at)
@@ -140,7 +185,10 @@ public sealed class FleetMovementService : IFleetMovementService
                         * unit.ClassMultiplier
                         * (boost ? _config.AfterburnerSpeedMultiplier : 1.0);
             var distance = unit.Position.DistanceTo(waypoint.Point);
-            var travel = Math.Min(speed * remaining, distance);
+            var availableTravelTime = boost
+                ? Math.Min(remaining, unit.Fuel / _config.AfterburnerFuelPerSecond)
+                : remaining;
+            var travel = Math.Min(speed * availableTravelTime, distance);
             var spent = speed > 0 ? travel / speed : 0;
 
             if (travel > 0)

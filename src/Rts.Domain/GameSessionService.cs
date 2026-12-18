@@ -80,6 +80,11 @@ public sealed class GameSessionService : IGameSession
             throw new InvalidOperationException("Полный ход 2v2 требует ровно четырёх участников комнаты");
         }
 
+        if (participants.Distinct().Count() != participants.Count)
+        {
+            throw new InvalidOperationException("Состав сессии должен содержать четырёх разных участников");
+        }
+
         _teamAPlayers = new List<PlayerId> { participants[0], participants[1] };
         _teamBPlayers = new List<PlayerId> { participants[2], participants[3] };
         foreach (var player in _teamAPlayers)
@@ -149,9 +154,9 @@ public sealed class GameSessionService : IGameSession
 
     public HostRuleSet Rules { get; }
 
-    public IReadOnlyList<PlayerId> TeamAPlayers => _teamAPlayers;
+    public IReadOnlyList<PlayerId> TeamAPlayers => _teamAPlayers.AsReadOnly();
 
-    public IReadOnlyList<PlayerId> TeamBPlayers => _teamBPlayers;
+    public IReadOnlyList<PlayerId> TeamBPlayers => _teamBPlayers.AsReadOnly();
 
     public IMatchmakingService Lobby { get; }
 

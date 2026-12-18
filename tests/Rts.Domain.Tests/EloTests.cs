@@ -257,7 +257,7 @@ public class EloTests
     }
 
     [Fact]
-    public void Эло_сессия_через_новый_параметр_фабрики_пишет_рейтинг_по_политике()
+    public void Эло_сессия_с_взаимным_уничтожением_не_меняет_рейтинг()
     {
         // старт 1000 из конфига, все новички (0 rated-игр): победа равных даёт ±K/2 = ±20
         var session = NewSession(new EloPolicy(new EloConfig { StartRating = 1000 }));
@@ -274,19 +274,38 @@ public class EloTests
         }
 
         TickUntil(session, () => session.IsOver, 30);
-        Assert.Equal(SessionOutcome.TeamAWon, session.Outcome);
+        Assert.Equal(SessionOutcome.Draw, session.Outcome);
 
-        foreach (var winner in new[] { P1, P2 })
+        foreach (var player in new[] { P1, P2, P3, P4 })
         {
-            var rating = session.Ratings.GetOrCreate(winner);
-            Assert.Equal(1020, rating.Points); // по политике, а не плоские ±15
+            var rating = session.Ratings.GetOrCreate(player);
+            Assert.Equal(1000, rating.Points); // у draw нет преимущества ни у одной команды
+            Assert.Equal(0, rating.Wins);
+            Assert.Equal(0, rating.Losses);
+        }
+    }
+
+    [Fact]
+    public void Эло_сессия_при_победе_обновляет_рейтинги_победителей_и_проигравших()
+    {
+        var session = NewSession(new EloPolicy(new EloConfig { StartRating = 1000 }));
+        foreach (var player in new[] { P1, P2, P3, P4 })
+        {
+            session.SetFleet(player, [Ship($"{player.Value}-s", "scout")]);
+            session.ConfirmFleet(player);
+        }
+        session.Concede(P1);
+        Assert.Equal(SessionOutcome.TeamBWon, session.Outcome);
+        foreach (var player in new[] { P3, P4 })
+        {
+            var rating = session.Ratings.GetOrCreate(player);
+            Assert.Equal(1020, rating.Points);
             Assert.Equal(1, rating.Wins);
             Assert.Equal(0, rating.Losses);
         }
-
-        foreach (var loser in new[] { P3, P4 })
+        foreach (var player in new[] { P1, P2 })
         {
-            var rating = session.Ratings.GetOrCreate(loser);
+            var rating = session.Ratings.GetOrCreate(player);
             Assert.Equal(980, rating.Points);
             Assert.Equal(0, rating.Wins);
             Assert.Equal(1, rating.Losses);

@@ -29,6 +29,20 @@ public class ShipTests
     private static ShipUnit[] Compose(params ShipUnit[][] parts) => parts.SelectMany(p => p).ToArray();
 
     [Fact]
+    public void Избыточный_урон_не_опускает_корпус_ниже_нуля()
+    {
+        var combat = new CombatService(TestBalance.Balance);
+        var battle = combat.Start(new MatchId("m1"),
+            new Fleet(new PlayerId("a"), new Team(0), [new ShipUnit(new ShipId("a1"), "light", 10, 0)]),
+            new Fleet(new PlayerId("b"), new Team(1), [new ShipUnit(new ShipId("b1"), "light", 10, 0)]));
+
+        var tick = combat.Tick(battle);
+
+        Assert.Equal(0, tick.Battle.TeamB.Ships[0].Hull);
+        Assert.Equal(0, tick.Battle.TeamA.Ships[0].Hull);
+    }
+
+    [Fact]
     public void Профили_шести_классов_дают_числа_закупа()
     {
         Assert.Equal(6, Balance.ShipClasses.Count);

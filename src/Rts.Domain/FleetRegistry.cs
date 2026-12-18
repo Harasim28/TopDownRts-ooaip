@@ -20,6 +20,22 @@ public class FleetRegistry : IFleetRegistry
 
     public void SetFleet(MatchId match, PlayerId player, IReadOnlyList<ShipUnit> ships)
     {
+        ArgumentNullException.ThrowIfNull(ships);
+        if (ships.Count == 0)
+        {
+            throw new ArgumentException("Флот должен содержать хотя бы один корабль", nameof(ships));
+        }
+
+        if (ships.Any(ship => ship is null || string.IsNullOrWhiteSpace(ship.Id.Value)))
+        {
+            throw new ArgumentException("Все корабли флота должны иметь корректный ShipId", nameof(ships));
+        }
+
+        if (ships.Select(ship => ship.Id).Distinct().Count() != ships.Count)
+        {
+            throw new ArgumentException("Идентификаторы кораблей во флоте должны быть уникальны", nameof(ships));
+        }
+
         var key = (match, player);
         var cost = ships.Sum(s => ProfileFor(s.Class).Cost);
         if (cost > _config.PurchaseCapPoints)

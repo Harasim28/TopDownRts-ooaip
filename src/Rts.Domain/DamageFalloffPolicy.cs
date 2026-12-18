@@ -25,6 +25,24 @@ public sealed record DamageFalloffConfig
     public double FarFloor { get; init; } = DefaultFarFloor;     // дефолт (0.4), не подтверждено
 
     public static DamageFalloffConfig Default() => new();
+
+    public void Validate(double weaponRange)
+    {
+        if (!double.IsFinite(weaponRange) || weaponRange <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(weaponRange));
+        }
+
+        if (!double.IsFinite(FarFloor) || FarFloor < 0 || FarFloor > 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(FarFloor), "Пол спада должен быть в диапазоне [0, 1]");
+        }
+
+        if (!double.IsFinite(CloseRange) || CloseRange < 0 || CloseRange >= weaponRange)
+        {
+            throw new ArgumentOutOfRangeException(nameof(CloseRange), "Ближняя дистанция должна быть в диапазоне [0, WeaponRange)");
+        }
+    }
 }
 
 /// <summary>
@@ -42,10 +60,10 @@ public sealed class DamageFalloffPolicy : IShotDamageModifier
     public DamageFalloffPolicy(Func<MoveKey, ShipPosition> positionOf, double weaponRange, DamageFalloffConfig? config = null)
     {
         ArgumentNullException.ThrowIfNull(positionOf);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(weaponRange);
+        _config = config ?? DamageFalloffConfig.Default();
+        _config.Validate(weaponRange);
         _positionOf = positionOf;
         _weaponRange = weaponRange;
-        _config = config ?? DamageFalloffConfig.Default();
     }
 
     public double ShotMultiplierOf(PlayerId attacker, ShipUnit attackerShip, PlayerId target, ShipUnit targetShip)

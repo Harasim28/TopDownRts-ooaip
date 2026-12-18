@@ -19,6 +19,26 @@ public class DamageFalloffTests
     private static double Multiplier(double distance) =>
         Policy(0, distance).ShotMultiplierOf(PA, Ship("a"), PB, Ship("b"));
 
+    [Theory]
+    [InlineData(-0.1)]
+    [InlineData(1.1)]
+    [InlineData(double.NaN)]
+    public void Некорректный_FarFloor_отклоняется(double farFloor)
+    {
+        var config = new DamageFalloffConfig { FarFloor = farFloor };
+        Assert.Throws<ArgumentOutOfRangeException>(() => new DamageFalloffPolicy(_ => ShipPosition.Zero, 300, config));
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(300)]
+    [InlineData(double.NaN)]
+    public void Некорректный_CloseRange_отклоняется(double closeRange)
+    {
+        var config = new DamageFalloffConfig { CloseRange = closeRange };
+        Assert.Throws<ArgumentOutOfRangeException>(() => new DamageFalloffPolicy(_ => ShipPosition.Zero, 300, config));
+    }
+
     [Fact]
     public void Вблизи_CloseRange_урон_полный()
     {

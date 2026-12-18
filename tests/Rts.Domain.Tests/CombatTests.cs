@@ -37,10 +37,26 @@ public class CombatTests
     }
 
     [Fact]
+    public void Пустой_флот_и_дубликаты_ShipId_отклоняются_без_изменения_реестра()
+    {
+        var registry = TestDomain.Factory.CreateFleetRegistry();
+        var match = new MatchId("m1");
+        var player = new PlayerId("a");
+        var ship = Ship("s1", 100, 0);
+        registry.SetFleet(match, player, [ship]);
+        registry.ConfirmFleet(match, player);
+
+        Assert.Throws<ArgumentException>(() => registry.SetFleet(match, player, []));
+        Assert.Throws<ArgumentException>(() => registry.SetFleet(match, player, [Ship("dup", 100, 0), Ship("dup", 100, 0)]));
+        Assert.True(registry.IsConfirmed(match, player));
+        Assert.Equal("s1", Assert.Single(registry.TryGetFleet(match, player)!.Ships).Id.Value);
+    }
+
+    [Fact]
     public void Тик_щит_гасит_часть_урона()
     {
         var combat = TestDomain.Factory.CreateCombat(TestBalance.Balance);
-        var a = Fleet("a", new Team(0), Ship("s1", 100, 0));
+        var a = Fleet("a", new Team(0), Ship("s1", 5, 0));
         var b = Fleet("b", new Team(1), Ship("s2", 100, 10));
         var battle = combat.Start(new MatchId("m1"), a, b);
 
@@ -50,9 +66,39 @@ public class CombatTests
         Assert.Equal(96, tick.Battle.TeamB.Ships[0].Hull);
         Assert.Equal(4, tick.Battle.TeamB.Ships[0].Shield);
         Assert.Equal(4, tick.HullDamageToTeamB); // урон в корпус (после щита)
-        // обратный огонь: у команды A щит 0 → полный урон 10 в корпус
-        Assert.Equal(90, tick.Battle.TeamA.Ships[0].Hull);
-        Assert.Equal(10, tick.HullDamageToTeamA);
+        // обратный огонь: у команды A щит 0, но до нуля оставалось только 5 Hull
+        Assert.Equal(0, tick.Battle.TeamA.Ships[0].Hull);
+        Assert.Equal(5, tick.HullDamageToTeamA);
+    }
+
+    [Fact]
+    public void Оба_залпа_попадают_в_последние_корабли_даже_при_взаимном_уничтожении()
+    {
+        var combat = TestDomain.Factory.CreateCombat(TestBalance.Balance);
+        var battle = combat.Start(new MatchId("m1"),
+            Fleet("a", new Team(0), Ship("s1", 5, 0)),
+            Fleet("b", new Team(1), Ship("s2", 5, 0)));
+
+        var tick = combat.Tick(battle);
+
+        Assert.True(tick.Battle.TeamA.IsWiped);
+        Assert.True(tick.Battle.TeamB.IsWiped);
+        Assert.Equal(5, tick.HullDamageToTeamA);
+        Assert.Equal(5, tick.HullDamageToTeamB);
+    }
+
+    [Fact]
+    public void Урон_по_корпусу_ограничен_остатком_Hull()
+    {
+        var combat = TestDomain.Factory.CreateCombat(TestBalance.Balance);
+        var battle = combat.Start(new MatchId("m1"),
+            Fleet("a", new Team(0), Ship("s1", 100, 0), Ship("s2", 100, 0)),
+            Fleet("b", new Team(1), Ship("s3", 5, 0)));
+
+        var tick = combat.Tick(battle);
+
+        Assert.Equal(0, tick.Battle.TeamB.Ships[0].Hull);
+        Assert.Equal(5, tick.HullDamageToTeamB);
     }
 
     [Fact]
