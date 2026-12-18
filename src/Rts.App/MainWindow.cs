@@ -206,21 +206,13 @@ internal sealed class MainWindow : Window
     }
 
     private bool _updatingShipList;
+    private string[] _shipListItems = [];
 
     private void SelectShipByIndex(int index)
     {
         if (_updatingShipList) return;
         var ships = _client.State.Ships.Where(ship => ship.Alive && ship.Player == _client.CurrentPlayer).ToArray();
         if (index < 0 || index >= ships.Length) return;
-        _updatingShipList = true;
-        try
-        {
-            _ships.SelectedIndex = index;
-        }
-        finally
-        {
-            _updatingShipList = false;
-        }
         _client.SelectShip(ships[index].Ship);
         _selectionHint.Text = $"Выбран {ships[index].Ship.Value}; кликните цель на карте";
         _map.InvalidateVisual();
@@ -230,13 +222,22 @@ internal sealed class MainWindow : Window
     private void UpdateShipList(IReadOnlyList<SessionShipState>? ships = null)
     {
         ships ??= _client.State.Ships.Where(ship => ship.Alive && ship.Player == _client.CurrentPlayer).ToArray();
-        // Обновление ItemsSource поднимает SelectionChanged; без флага обработчик
-        // вызывает SelectShipByIndex → RefreshPanel → UpdateShipList и уходит в рекурсию.
+        // Состав строк не содержит быстро меняющихся полей (корпус/топливо), поэтому
+        // ItemsSource пересоздаётся только при смене состава: иначе каждое обновление
+        // сбрасывало выборку и клик по списку не успевал её удержать.
+        var items = ships.Select((ship, index) => $"{index + 1}. {ship.Ship.Value} · {ship.Class}").ToArray();
         _updatingShipList = true;
         try
         {
-            _ships.ItemsSource = ships.Select((ship, index) => $"{index + 1}. {ship.Ship.Value} · {ship.Class}\nHull {ship.Hull} · Fuel {ship.Fuel:0}").ToArray();
-            _ships.SelectedIndex = -1;
+            if (!items.SequenceEqual(_shipListItems))
+            {
+                _shipListItems = items;
+                _ships.ItemsSource = items;
+            }
+            var selected = _client.SelectedShip is { } current
+                ? Array.FindIndex(ships.ToArray(), ship => ship.Ship == current && ship.Alive)
+                : -1;
+            _ships.SelectedIndex = selected;
         }
         finally
         {
