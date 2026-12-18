@@ -38,6 +38,7 @@ internal sealed class GameClient
         rooms.Start(created.Room.Id, Players[0]);
         Session = GameSessionService.StartFromRoom(
             rooms, created.Room.Id, _config.Mode,
+            balance: _config.Fleet,
             movement: _config.Movement);
         CurrentPlayerIndex = 0;
         CurrentPlayer = Players[CurrentPlayerIndex];
@@ -48,21 +49,43 @@ internal sealed class GameClient
         _previousState = Session.GetState();
     }
 
+    public IReadOnlyList<PlayerId> AllPlayers => Players;
+    public IReadOnlyList<IReadOnlyList<PlayerId>> LobbyTeams => new IReadOnlyList<PlayerId>[] { Session.TeamAPlayers, Session.TeamBPlayers };
+
+
     public void StartBattle(IReadOnlyDictionary<string, int> counts)
+    {
+        var perPlayer = Players.ToDictionary(player => player, _ => counts);
+        StartBattle(perPlayer);
+    }
+
+    public void StartBattle(IReadOnlyDictionary<PlayerId, IReadOnlyDictionary<string, int>> fleets)
     {
         if (!LobbyActive) return;
         var classes = new[] { "medium", "light", "scout" };
-        if (classes.Any(c => !counts.TryGetValue(c, out var count) || count is < 1 or > 6) || counts.Values.Sum() > 12)
-            throw new InvalidOperationException("Флот: от 1 до 6 кораблей каждого класса, всего не больше 12");
+        foreach (var player in Players)
+        {
+            if (!fleets.TryGetValue(player, out var counts))
+                throw new InvalidOperationException($"Не задан состав игрока {player.Value}");
+            if (counts.Keys.Any(key => !classes.Contains(key, StringComparer.Ordinal)))
+                throw new InvalidOperationException($"Неизвестный класс флота игрока {player.Value}");
+            var total = counts.Values.Sum();
+            if (classes.Any(c => !counts.TryGetValue(c, out var count) || count is < 0 or > 6) || total is < 1 or > 12)
+                throw new InvalidOperationException($"Флот игрока {player.Value}: от 1 до 6 кораблей каждого класса, всего не больше 12");
+            var cost = counts.Sum(pair => pair.Value * _config.Fleet.ShipClasses[pair.Key].Cost);
+            if (cost > _config.Fleet.PurchaseCapPoints)
+                throw new InvalidOperationException($"Флот игрока {player.Value} стоит {cost}, бюджет {_config.Fleet.PurchaseCapPoints}");
+        }
 
         foreach (var player in Players)
         {
+            var counts = fleets[player];
             var fleet = new List<ShipUnit>();
             foreach (var shipClass in classes)
             {
-                var profile = BalanceConfig.DefaultShipClasses[shipClass];
+                var profile = _config.Fleet.ShipClasses[shipClass];
                 for (var i = 1; i <= counts[shipClass]; i++)
-                    fleet.Add(new ShipUnit(new ShipId($"{shipClass}-{i}"), shipClass, profile.Hull, profile.Shield));
+                    fleet.Add(new ShipUnit(new ShipId($"{player.Value}-{shipClass}-{i}"), shipClass, profile.Hull, profile.Shield));
             }
             Session.SetFleet(player, fleet);
         }
@@ -86,6 +109,8 @@ internal sealed class GameClient
         if (IsOver || LobbyActive) return;
         SelectedShip = ship;
     }
+
+    public void ClearSelection() => SelectedShip = null;
 
     public void SetDestination(ShipPosition point, bool afterburner = false)
     {

@@ -11,12 +11,34 @@ internal static class SelfTest
         if (!client.LobbyActive || client.State.Ships.Count != 0)
             throw new InvalidOperationException("Selftest failed: new match must open an empty fleet lobby");
         var initialBases = client.State.Bases;
+        if (client.AllPlayers.Count != 4 || client.LobbyTeams.Count != 2 || client.LobbyTeams.Any(team => team.Count != 2))
+            throw new InvalidOperationException("Selftest failed: shared lobby must expose two team sections with two players each");
+        var defaultComposition = new Dictionary<string, int> { ["medium"] = 1, ["light"] = 1, ["scout"] = 1 };
+        var distinctComposition = new Dictionary<string, int> { ["medium"] = 0, ["light"] = 1, ["scout"] = 2 };
+        var overBudget = new Dictionary<string, int> { ["medium"] = 3, ["light"] = 1, ["scout"] = 0 };
+        var separate = client.AllPlayers.ToDictionary(player => player,
+            player => (IReadOnlyDictionary<string, int>)(player == client.AllPlayers[0] ? defaultComposition :
+                player == client.AllPlayers[1] ? overBudget : distinctComposition));
+        try
+        {
+            client.StartBattle(separate);
+            throw new InvalidOperationException("Selftest failed: over-budget fleet must not start battle");
+        }
+        catch (InvalidOperationException exception) when (exception.Message.Contains("бюджет", StringComparison.OrdinalIgnoreCase)) { }
+        if (!client.LobbyActive || client.State.Ships.Count != 0)
+            throw new InvalidOperationException("Selftest failed: failed budget validation must leave lobby intact");
+
+        separate[client.AllPlayers[1]] = defaultComposition;
+        if (separate[client.AllPlayers[0]]["medium"] == separate[client.AllPlayers[2]]["medium"] &&
+            separate[client.AllPlayers[0]]["light"] == separate[client.AllPlayers[2]]["light"] &&
+            separate[client.AllPlayers[0]]["scout"] == separate[client.AllPlayers[2]]["scout"])
+            throw new InvalidOperationException("Selftest failed: players must retain separate fleet compositions");
+        client.StartBattle(separate);
         if (initialBases.Count != 3 || initialBases.Single(b => b.Base == BaseId.HomeA).Owner?.Index != 0 ||
             initialBases.Single(b => b.Base == BaseId.HomeB).Owner?.Index != 1 ||
             initialBases.Single(b => b.Base == BaseId.Central).Owner is not null)
             throw new InvalidOperationException("Selftest failed: initial base ownership state is incorrect");
 
-        client.StartBattle(new Dictionary<string, int> { ["medium"] = 1, ["light"] = 1, ["scout"] = 1 });
         if (client.LobbyActive || client.State.Ships.Count != 12)
             throw new InvalidOperationException("Selftest failed: fleet lobby did not start the 12-ship match");
         var ship = client.State.Ships.First(s => s.Alive && s.Player == client.CurrentPlayer);

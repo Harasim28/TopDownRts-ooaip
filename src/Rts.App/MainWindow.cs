@@ -19,14 +19,17 @@ internal sealed class MainWindow : Window
     private readonly TextBlock _cursor = new() { Text = "Координаты: —", FontSize = 16 };
     private readonly TextBlock _battleLog = new() { TextWrapping = TextWrapping.Wrap, FontSize = 14 };
     private readonly StackPanel _lobby = new() { Spacing = 6 };
-    private readonly Dictionary<string, int> _fleetCounts = new() { ["medium"] = 1, ["light"] = 1, ["scout"] = 1 };
-    private readonly Dictionary<string, TextBlock> _fleetLabels = new();
+    private readonly Dictionary<PlayerId, Dictionary<string, int>> _fleetCounts = new();
+    private readonly Dictionary<(PlayerId Player, string Class), TextBlock> _fleetLabels = new();
+    private readonly Dictionary<PlayerId, TextBlock> _fleetBudgets = new();
+    private TextBlock _selectionHint = new() { Text = "Выберите корабль из списка или на карте", TextWrapping = TextWrapping.Wrap };
     private string? _interactionError;
     private readonly DispatcherTimer _timer;
     private bool _paused;
     private Button? _switchPlayer;
     private Button? _pause;
     private Button? _concede;
+    private Button? _newMatch;
 
     public MainWindow()
     {
@@ -49,25 +52,30 @@ internal sealed class MainWindow : Window
         _client = new GameClient(config);
         try { _client.NewMatch(); }
         catch (Exception exception) { _interactionError = exception.Message; }
+        foreach (var player in _client.AllPlayers)
+            _fleetCounts[player] = new Dictionary<string, int> { ["medium"] = 1, ["light"] = 1, ["scout"] = 1 };
         _map = new MapView(_client, _client.Movement);
         _map.CursorChanged += position => _cursor.Text = position is { } p
             ? $"Координаты: {p.X:0}, {p.Y:0}" : "Координаты: —";
         _map.Changed += () => { _interactionError = null; RefreshPanel(); };
+        _map.ShipSelected += ship => _selectionHint.Text = $"Выбран {ship.Ship.Value}; кликните цель на карте";
         _map.InteractionFailed += message => { _interactionError = message; RefreshPanel(); };
 
         _switchPlayer = new Button { Content = "Игрок: команда A-1 (F)", FontSize = 16 };
-        _switchPlayer.Click += (_, _) => RunInteraction(() => { _client.SwitchPlayer(); UpdateSwitchLabel(); });
+        _switchPlayer.Click += (_, _) => RunInteraction(() => { _client.SwitchPlayer(); UpdateSwitchLabel(); UpdateShipList(); _selectionHint.Text = "Выберите корабль из списка или на карте"; });
         _pause = new Button { Content = "Пауза (Space)", FontSize = 16 };
         _pause.Click += (_, _) => TogglePause();
         _concede = new Button { Content = "Капитуляция", FontSize = 16 };
         _concede.Click += (_, _) => RunInteraction(_client.Concede);
-        var newMatch = new Button { Content = "Новый матч", FontSize = 16 };
-        newMatch.Click += (_, _) => RunInteraction(() =>
+        _newMatch = new Button { Content = "Новый матч", FontSize = 16 };
+        _newMatch.Click += (_, _) => RunInteraction(() =>
         {
             _client.NewMatch();
             _paused = false;
             if (_pause is not null) _pause.Content = "Пауза (Space)";
-            _fleetCounts["medium"] = _fleetCounts["light"] = _fleetCounts["scout"] = 1;
+            foreach (var player in _client.AllPlayers)
+                _fleetCounts[player] = new Dictionary<string, int> { ["medium"] = 1, ["light"] = 1, ["scout"] = 1 };
+            RebuildLobby();
             UpdateSwitchLabel();
         });
 
@@ -77,17 +85,18 @@ internal sealed class MainWindow : Window
         sidebar.Children.Add(_status);
         sidebar.Children.Add(_switchPlayer);
         sidebar.Children.Add(_lobby);
-        sidebar.Children.Add(new TextBlock { Text = "Корабли текущего игрока", FontSize = 18, FontWeight = FontWeight.Bold });
+        sidebar.Children.Add(new TextBlock { Text = "Флот", FontSize = 20, FontWeight = FontWeight.Bold });
+        sidebar.Children.Add(_selectionHint);
         sidebar.Children.Add(_ships);
         sidebar.Children.Add(_cursor);
         sidebar.Children.Add(new TextBlock
         {
-            Text = "ЛКМ по кораблю: выбор · ЛКМ по карте: маршрут\nShift+ЛКМ или ПКМ: маршрут с форсажем (расход топлива)\nF: сменить игрока · Space: пауза · F11: полный экран",
+            Text = "Корабль: клик в списке/на карте · Esc: снять выбор\nМаршрут: ЛКМ · Форсаж: Shift+ЛКМ или ПКМ\n1–9: корабль · F: игрок · Space: пауза · F11: экран",
             FontSize = 15, TextWrapping = TextWrapping.Wrap
         });
         sidebar.Children.Add(_pause);
         sidebar.Children.Add(_concede);
-        sidebar.Children.Add(newMatch);
+        sidebar.Children.Add(_newMatch);
         sidebar.Children.Add(new TextBlock { Text = "Журнал боя", FontSize = 18, FontWeight = FontWeight.Bold });
         sidebar.Children.Add(_battleLog);
 
@@ -100,7 +109,9 @@ internal sealed class MainWindow : Window
 
         KeyDown += (_, e) =>
         {
-            if (e.Key == Key.F) RunInteraction(() => { _client.SwitchPlayer(); UpdateSwitchLabel(); });
+            if (e.Key == Key.Escape) { _client.ClearSelection(); _ships.SelectedIndex = -1; _selectionHint.Text = "Выбор снят"; _map.InvalidateVisual(); RefreshPanel(); }
+            else if (e.Key >= Key.D1 && e.Key <= Key.D9) SelectShipByIndex((int)e.Key - (int)Key.D1);
+            else if (e.Key == Key.F) RunInteraction(() => { _client.SwitchPlayer(); UpdateSwitchLabel(); UpdateShipList(); _selectionHint.Text = "Выберите корабль из списка или на карте"; });
             else if (e.Key == Key.Space) TogglePause();
             // F11 — для показа на проекторе без рамки и панели тайлинга.
             else if (e.Key == Key.F11)
@@ -113,41 +124,115 @@ internal sealed class MainWindow : Window
         RefreshPanel();
     }
 
+    private void RebuildLobby()
+    {
+        _lobby.Children.Clear();
+        _fleetLabels.Clear();
+        _fleetBudgets.Clear();
+        BuildLobby();
+    }
+
     private void BuildLobby()
     {
-        _lobby.Children.Add(new TextBlock { Text = "Лобби: выберите флот", FontSize = 18, FontWeight = FontWeight.Bold });
-        foreach (var shipClass in new[] { "medium", "light", "scout" })
+        _lobby.Children.Add(new TextBlock { Text = "Флот", FontSize = 18, FontWeight = FontWeight.Bold });
+        var columns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
+        foreach (var team in _client.LobbyTeams.Select((players, index) => (Players: players, Team: index == 0 ? "Команда A" : "Команда B")))
         {
-            var label = new TextBlock { Width = 82, VerticalAlignment = VerticalAlignment.Center };
-            _fleetLabels[shipClass] = label;
-            var minus = new Button { Content = "−", Width = 36 };
-            minus.Click += (_, _) => ChangeFleet(shipClass, -1);
-            var plus = new Button { Content = "+", Width = 36 };
-            plus.Click += (_, _) => ChangeFleet(shipClass, 1);
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-            row.Children.Add(label);
-            row.Children.Add(minus);
-            row.Children.Add(plus);
-            _lobby.Children.Add(row);
+            var teamSection = new StackPanel { Spacing = 4, Margin = new Thickness(0, 5, 0, 8) };
+            teamSection.Children.Add(new TextBlock { Text = team.Team, FontSize = 17, FontWeight = FontWeight.Bold });
+            foreach (var player in team.Players)
+            {
+                var section = new StackPanel { Spacing = 4, Margin = new Thickness(0, 5, 0, 8) };
+                section.Children.Add(new TextBlock { Text = player.Value, FontSize = 16, FontWeight = FontWeight.Bold });
+                var budget = new TextBlock();
+                _fleetBudgets[player] = budget;
+                section.Children.Add(budget);
+                foreach (var shipClass in new[] { "medium", "light", "scout" })
+                {
+                    var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+                    var label = new TextBlock { Width = 136, VerticalAlignment = VerticalAlignment.Center };
+                    _fleetLabels[(player, shipClass)] = label;
+                    var minus = new Button { Content = "−", Width = 32 };
+                    minus.Click += (_, _) => ChangeFleet(player, shipClass, -1);
+                    var plus = new Button { Content = "+", Width = 32 };
+                    plus.Click += (_, _) => ChangeFleet(player, shipClass, 1);
+                    row.Children.Add(label);
+                    row.Children.Add(minus);
+                    row.Children.Add(plus);
+                    section.Children.Add(row);
+                }
+                teamSection.Children.Add(section);
+            }
+            columns.Children.Add(teamSection);
         }
-        var start = new Button { Content = "В бой", FontSize = 16 };
-        start.Click += (_, _) => RunInteraction(() => _client.StartBattle(_fleetCounts));
-        _lobby.Children.Add(start);
+        _lobby.Children.Add(columns);
+        var startBattle = new Button { Content = "Начать матч", FontSize = 16 };
+        startBattle.Click += (_, _) => RunInteraction(() => _client.StartBattle(
+            _fleetCounts.ToDictionary(pair => pair.Key, pair => (IReadOnlyDictionary<string, int>)pair.Value)));
+        _lobby.Children.Add(startBattle);
         UpdateFleetLabels();
     }
 
-    private void ChangeFleet(string shipClass, int delta)
+    private void ChangeFleet(PlayerId player, string shipClass, int delta)
     {
-        var changed = Math.Clamp(_fleetCounts[shipClass] + delta, 1, 6);
-        if (changed != _fleetCounts[shipClass] && _fleetCounts.Sum(pair => pair.Key == shipClass ? changed : pair.Value) <= 12)
-            _fleetCounts[shipClass] = changed;
+        var counts = _fleetCounts[player];
+        var costs = _client.Session.FleetRules;
+        var changed = Math.Clamp(counts[shipClass] + delta, 0, costs.MaxShipsPerClass);
+        var total = counts.Values.Sum() + (changed - counts[shipClass]);
+        var price = costs.ShipClasses[shipClass].Cost;
+        var spent = counts.Sum(pair => pair.Value * costs.ShipClasses[pair.Key].Cost);
+        var proposed = spent + (changed - counts[shipClass]) * price;
+        if (changed == counts[shipClass] && delta > 0) _interactionError = "Достигнут лимит этого класса";
+        else if (delta > 0 && total > costs.MaxShipsPerFleet) _interactionError = "Достигнут лимит 12 кораблей";
+        else if (delta > 0 && proposed > costs.PurchaseCapPoints) _interactionError = "Недостаточно закупочных очков";
+        else { counts[shipClass] = changed; _interactionError = null; }
         UpdateFleetLabels();
+        RefreshPanel();
     }
 
     private void UpdateFleetLabels()
     {
-        foreach (var (shipClass, count) in _fleetCounts)
-            _fleetLabels[shipClass].Text = $"{shipClass}: {count}";
+        var config = _client.Session.FleetRules;
+        foreach (var player in _client.AllPlayers)
+        {
+            var counts = _fleetCounts[player];
+            var spent = counts.Sum(pair => pair.Value * config.ShipClasses[pair.Key].Cost);
+            _fleetBudgets[player].Text = $"Потрачено {spent} / {config.PurchaseCapPoints} · остаток {config.PurchaseCapPoints - spent} · {counts.Values.Sum()}/12";
+            foreach (var shipClass in new[] { "medium", "light", "scout" })
+                _fleetLabels[(player, shipClass)].Text = $"{shipClass} · {config.ShipClasses[shipClass].Cost} очков: {counts[shipClass]}";
+        }
+    }
+
+    private void SelectShipByIndex(int index)
+    {
+        var ships = _client.State.Ships.Where(ship => ship.Alive && ship.Player == _client.CurrentPlayer).ToArray();
+        if (index < 0 || index >= ships.Length) return;
+        _ships.SelectedIndex = index;
+        _client.SelectShip(ships[index].Ship);
+        _selectionHint.Text = $"Выбран {ships[index].Ship.Value}; кликните цель на карте";
+        _map.InvalidateVisual();
+        RefreshPanel();
+    }
+
+    private void UpdateShipList(IReadOnlyList<SessionShipState>? ships = null)
+    {
+        ships ??= _client.State.Ships.Where(ship => ship.Alive && ship.Player == _client.CurrentPlayer).ToArray();
+        _ships.ItemsSource = ships.Select((ship, index) => $"{index + 1}. {ship.Ship.Value} · {ship.Class}\nHull {ship.Hull} · Fuel {ship.Fuel:0}").ToArray();
+        _ships.SelectionChanged -= OnShipListSelectionChanged;
+        _ships.SelectionChanged += OnShipListSelectionChanged;
+        _ships.SelectedIndex = -1;
+    }
+
+    private void OnShipListSelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (_ships.SelectedIndex >= 0) SelectShipByIndex(_ships.SelectedIndex);
+    }
+
+    private void UpdateCommandVisibility()
+    {
+        if (_switchPlayer is not null) _switchPlayer.IsVisible = !_client.LobbyActive;
+        if (_concede is not null) _concede.IsVisible = !_client.LobbyActive;
+        if (_newMatch is not null) _newMatch.IsVisible = !_client.LobbyActive || _client.IsOver;
     }
 
     private void TogglePause()
@@ -190,16 +275,14 @@ internal sealed class MainWindow : Window
                 _ => state.Outcome.ToString(),
             };
             var status = _client.LobbyActive
-                ? $"Лобби до матча\n{score}\nИгрок: {_client.CurrentPlayer.Value}\nВсего кораблей: {_fleetCounts.Values.Sum()} / 12"
+                ? $"Лобби до матча\n{score}\nВыберите флот для каждого из {_client.AllPlayers.Count} игроков"
                 : state.IsOver
                     ? $"Матч завершён: {outcome}\n{score}\nИгрок: {_client.CurrentPlayer.Value}"
                     : $"Тик: {_client.TickNumber}\n{score}\nИгрок: {_client.CurrentPlayer.Value}\nИсход: {state.Outcome}";
             _status.Text = _interactionError is null ? status : $"{status}\nОшибка действия: {_interactionError}";
-            _ships.ItemsSource = alive.Where(s => s.Player == _client.CurrentPlayer)
-                .Select(s => $"{s.Ship.Value} · {s.Class}\nКорпус: {s.Hull} · топливо: {s.Fuel:0}").ToArray();
+            UpdateShipList(alive.Where(s => s.Player == _client.CurrentPlayer).ToArray());
             _lobby.IsVisible = _client.LobbyActive;
-            if (_switchPlayer is not null) _switchPlayer.IsVisible = !_client.LobbyActive;
-            if (_concede is not null) _concede.IsEnabled = !_client.LobbyActive;
+            UpdateCommandVisibility();
             _battleLog.Text = _client.Events.Count == 0 ? "Событий пока нет" : string.Join("\n", _client.Events);
             UpdateFleetLabels();
         }
@@ -223,6 +306,7 @@ internal sealed class MapView : Control
         _client = client;
         _map = map ?? MovementConfig.Default();
         ClipToBounds = true;
+        Cursor = new Cursor(StandardCursorType.Hand);
         PointerMoved += (_, e) => { _cursor = ToMap(e.GetPosition(this)); CursorChanged?.Invoke(_cursor); InvalidateVisual(); };
         PointerExited += (_, _) => { _cursor = null; CursorChanged?.Invoke(null); InvalidateVisual(); };
         PointerPressed += OnPointerPressed;
@@ -230,6 +314,7 @@ internal sealed class MapView : Control
 
     public event Action<ShipPosition?>? CursorChanged;
     public event Action? Changed;
+    public event Action<SessionShipState>? ShipSelected;
     public event Action<string>? InteractionFailed;
 
     private void OnPointerPressed(object? sender, PointerPressedEventArgs e)
@@ -246,7 +331,11 @@ internal sealed class MapView : Control
             if (!afterburner)
             {
                 var ship = _client.State.Ships.FirstOrDefault(s => s.Alive && s.Player == _client.CurrentPlayer && s.Position.DistanceTo(point) < 48);
-                if (ship is not null) _client.SelectShip(ship.Ship);
+                if (ship is not null)
+                {
+                    _client.SelectShip(ship.Ship);
+                    ShipSelected?.Invoke(ship);
+                }
                 else _client.SetDestination(point);
             }
             else
@@ -315,6 +404,8 @@ internal sealed class MapView : Control
                     if (_cursor is { } cursor) context.DrawLine(new Pen(Brushes.Yellow, 1), p, ToScreen(cursor));
                 }
                 context.DrawEllipse(new SolidColorBrush(color), new Pen(Brushes.White, 2), p, 13, 13);
+                var label = new FormattedText($"{ship.Player.Value} · {ship.Class}", System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight, Typeface.Default, 11, Brushes.White);
+                context.DrawText(label, new Point(Math.Clamp(p.X + 15, 2, Math.Max(2, Bounds.Width - label.Width - 2)), p.Y - 7));
             }
         }
         catch (Exception exception)
