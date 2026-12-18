@@ -18,6 +18,95 @@ public class GameSessionTests
     private static MovementConfig Cfg => MovementConfig.Default();
 
     [Fact]
+    public void GameSession_настраивает_дальность_и_ближайшую_цель_по_позициям()
+    {
+        var rooms = new RoomService();
+        var room = rooms.CreateRoom(P1).Room.Id;
+        rooms.Join(room, P2);
+        rooms.Join(room, P3);
+        rooms.Join(room, P4);
+        rooms.Start(room, P1);
+        var movement = new FleetMovementService();
+        var movementConfig = MovementConfig.Default() with
+        {
+            MeteorStaticCount = 0,
+            MeteorDamage = 0,
+            MeteorSpawnIntervalSeconds = 10000,
+            BaseSpeedUnitsPerSecond = 1000,
+            BaseZoneRadius = 0.1,
+            BasePoints = new Dictionary<BaseId, ShipPosition>
+            {
+                [BaseId.HomeA] = new(100, 100),
+                [BaseId.Central] = new(1000, 1000),
+                [BaseId.HomeB] = new(115, 100),
+            },
+        };
+        var session = GameSessionService.StartFromRoom(
+            rooms, room, HostRuleSet.Default(), movement: movementConfig, tuning: new GameSessionTuning { WeaponRange = 50, SpawnOffsetPerPlayer = 0, SpawnSpreadPerShip = 60 },
+            movementService: movement);
+        var profile = TestBalance.Balance.ShipClasses["medium"];
+        ShipUnit NewShip(string id) => new(new ShipId(id), "medium", profile.Hull, profile.Shield);
+        session.SetFleet(P1, [NewShip("attacker")]);
+        session.SetFleet(P2, [NewShip("attacker-b")]);
+        session.SetFleet(P3, [NewShip("far-1"), NewShip("near"), NewShip("far-2")]);
+        session.SetFleet(P4, [NewShip("near-b"), NewShip("far-b-1"), NewShip("far-b-2")]);
+        foreach (var player in new[] { P1, P2, P3, P4 }) session.ConfirmFleet(player);
+
+        movement.SetPath(new MoveKey(P1, new ShipId("attacker")), [new Waypoint(new ShipPosition(106, 100))]);
+        movement.SetPath(new MoveKey(P2, new ShipId("attacker-b")), [new Waypoint(new ShipPosition(106, 100))]);
+        var nearKey = new MoveKey(P3, new ShipId("near"));
+        var farKey = new MoveKey(P3, new ShipId("far-1"));
+
+        session.Tick(TimeSpan.FromMilliseconds(1));
+
+        var state = session.GetState();
+        Assert.True(state.Ships.Single(ship => ship.Player == nearKey.Owner && ship.Ship == nearKey.Ship).Hull < profile.Hull);
+        Assert.Equal(profile.Hull, state.Ships.Single(ship => ship.Player == farKey.Owner && ship.Ship == farKey.Ship).Hull);
+    }
+
+    [Fact]
+    public async Task SetPath_отклоняет_NaN_без_изменения_маршрута_и_тик_завершается()
+    {
+        var movement = new FleetMovementService();
+        var key = new MoveKey(P1, new ShipId("nan-path"));
+        movement.RegisterShip(key, "scout", new ShipPosition(10, 10));
+        movement.SetPath(key, [new Waypoint(new ShipPosition(20, 10))]);
+
+        Assert.Throws<ArgumentException>(() => movement.SetPath(key, [new Waypoint(new ShipPosition(double.NaN, 30))]));
+        Assert.True(movement.IsMoving(key));
+        Assert.Equal(new ShipPosition(10, 10), movement.PositionOf(key));
+        var tick = Task.Run(() => movement.Tick(TimeSpan.FromSeconds(1)));
+        await tick.WaitAsync(TimeSpan.FromSeconds(1));
+        Assert.NotEqual(new ShipPosition(10, 10), movement.PositionOf(key));
+    }
+
+    [Fact]
+    public async Task RegisterShip_отклоняет_NaN_не_регистрируя_корабль_и_тик_завершается()
+    {
+        var movement = new FleetMovementService();
+        var key = new MoveKey(P1, new ShipId("nan-spawn"));
+
+        Assert.Throws<ArgumentException>(() => movement.RegisterShip(key, "scout", new ShipPosition(10, double.NaN)));
+        movement.RegisterShip(key, "scout", new ShipPosition(10, 10));
+        var tick = Task.Run(() => movement.Tick(TimeSpan.FromMilliseconds(1)));
+        await tick.WaitAsync(TimeSpan.FromSeconds(1));
+        Assert.Equal(new ShipPosition(10, 10), movement.PositionOf(key));
+    }
+
+    [Fact]
+    public void AddFuel_отклоняет_NaN_и_отрицательное_значение()
+    {
+        var movement = new FleetMovementService();
+        var key = new MoveKey(P1, new ShipId("fuel"));
+        movement.RegisterShip(key, "scout", new ShipPosition(10, 10));
+        var fuel = movement.FuelOf(key);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => movement.AddFuel(key, double.NaN));
+        Assert.Throws<ArgumentOutOfRangeException>(() => movement.AddFuel(key, -1));
+        Assert.Equal(fuel, movement.FuelOf(key));
+    }
+
+    [Fact]
     public void Частые_клики_и_большой_шаг_не_пересекают_метеорит()
     {
         var config = new MovementConfig { ShipClearanceRadius = 10 };
@@ -458,9 +547,9 @@ public class GameSessionTests
         movement.RegisterShip(scout, "scout", new ShipPosition(0, 0));
         movement.RegisterShip(heavy, "heavy", new ShipPosition(0, 0));
         movement.RegisterShip(unknown, "linac", new ShipPosition(0, 0)); // класс вне словаря
-        movement.SetPath(scout, [new Waypoint(new ShipPosition(5000, 0))]);
-        movement.SetPath(heavy, [new Waypoint(new ShipPosition(5000, 0))]);
-        movement.SetPath(unknown, [new Waypoint(new ShipPosition(5000, 0))]);
+        movement.SetPath(scout, [new Waypoint(new ShipPosition(Cfg.MapWidth, 0))]);
+        movement.SetPath(heavy, [new Waypoint(new ShipPosition(Cfg.MapWidth, 0))]);
+        movement.SetPath(unknown, [new Waypoint(new ShipPosition(Cfg.MapWidth, 0))]);
 
         movement.Tick(TimeSpan.FromSeconds(1));
 
@@ -475,7 +564,7 @@ public class GameSessionTests
         var movement = new FleetMovementService(Cfg);
         var key = new MoveKey(P1, new ShipId("s1"));
         movement.RegisterShip(key, "scout", new ShipPosition(0, 0));
-        movement.SetPath(key, [new Waypoint(new ShipPosition(5000, 0), Afterburner: true)]);
+        movement.SetPath(key, [new Waypoint(new ShipPosition(Cfg.MapWidth, 0), Afterburner: true)]);
 
         var boostSpeed = Cfg.BaseSpeedUnitsPerSecond * Cfg.ClassSpeedMultipliers["scout"]
                          * Cfg.AfterburnerSpeedMultiplier; // 360
@@ -492,7 +581,7 @@ public class GameSessionTests
         var movement = new FleetMovementService(Cfg);
         var key = new MoveKey(P1, new ShipId("s1"));
         movement.RegisterShip(key, "scout", new ShipPosition(0, 0));
-        movement.SetPath(key, [new Waypoint(new ShipPosition(5000, 0), Afterburner: true)]);
+        movement.SetPath(key, [new Waypoint(new ShipPosition(Cfg.MapWidth, 0), Afterburner: true)]);
 
         movement.Tick(TimeSpan.FromSeconds(1)); // форсаж: топливо сожжено, без регена
         Assert.Equal(Cfg.FuelCapacity - Cfg.AfterburnerFuelPerSecond, movement.FuelOf(key));

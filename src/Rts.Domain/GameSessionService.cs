@@ -104,6 +104,10 @@ public sealed class GameSessionService : IGameSession
         Lobby = factory.CreateLobby(balance);
         Ratings = _policyRatings ?? factory.CreateRating(balance); // политика? хранилище политики : плоская схема
         var movementConfig = movement ?? MovementConfig.Default();
+        if (movementConfig.TickIntervalMilliseconds is < 1 or > MovementConfig.MaximumTickIntervalMilliseconds)
+        {
+            throw new ArgumentOutOfRangeException(nameof(movement), "Интервал игрового тика должен быть в диапазоне 1..5000 мс");
+        }
         _movementConfig = movementConfig;
         _meteors = new MeteorField(movementConfig, StartPositions(movementConfig, participants, _tuning));
         _movement = movementService ?? new FleetMovementService(movementConfig);
@@ -122,7 +126,11 @@ public sealed class GameSessionService : IGameSession
         }
 
         _combat = factory.CreateCombat(balance, AggregateShotModifier.Combine(shotModifiers));
-
+        if (_combat is ICombatPositionTuning positionTuning)
+        {
+            positionTuning.SetPositionProvider(key => _spawned.ContainsKey(key) ? _movement.PositionOf(key) : ShipPosition.Zero);
+            positionTuning.SetWeaponRange(_tuning.WeaponRange);
+        }
         var fleets = factory.CreateFleetRegistry(balance);
         _fleets = fleets;
         _orchestrator = factory.CreateOrchestrator(Lobby, fleets, _combat);

@@ -9,7 +9,6 @@ internal static class Program
 {
     private static volatile bool InputClosed;
 
-    private static readonly TimeSpan TickLength = TimeSpan.FromMilliseconds(500);
     private static readonly PlayerId[] Players =
     {
         new("Команда-A1"), new("Команда-A2"), new("Команда-B1"), new("Команда-B2")
@@ -38,7 +37,7 @@ internal static class Program
             if (selfTestTicks > 0)
             {
                 for (var i = 0; i < selfTestTicks && !session.IsOver; i++)
-                    session.Tick(TickLength);
+                    session.Tick(TimeSpan.FromMilliseconds(config.Movement.TickIntervalMilliseconds));
                 PrintState(session.GetState(), config.Movement, selfTestTicks, new Dictionary<(PlayerId, ShipId), ShipPosition>(), clear: false);
                 if (session.IsOver) PrintResult(session.GetState(), ratings);
                 else Console.WriteLine($"Партия продолжается после {selfTestTicks} тестовых тиков.");
@@ -127,6 +126,7 @@ internal static class Program
 
     private static void RunInteractive(IGameSession session, MovementConfig movement, IRatingRepository ratings)
     {
+        var tickLength = TimeSpan.FromMilliseconds(movement.TickIntervalMilliseconds);
         var selectedPlayer = Players[0];
         var selectedShip = new ShipId("S1");
         var commandLine = new StringBuilder();
@@ -155,7 +155,7 @@ internal static class Program
             reader.Start();
         }
 
-        Console.WriteLine("Введите 'help' для списка команд. Симуляция идёт с шагом 500 мс; ввод не останавливает время.");
+        Console.WriteLine($"Введите 'help' для списка команд. Симуляция идёт с шагом {movement.TickIntervalMilliseconds} мс; ввод не останавливает время.");
         while (!session.IsOver && !requestedExit)
         {
             while (!inputEnded && !Console.IsInputRedirected && Console.KeyAvailable)
@@ -201,13 +201,13 @@ internal static class Program
             var catchUp = 0;
             while (now >= nextTick && !session.IsOver && catchUp++ < 10)
             {
-                session.Tick(TickLength);
+                session.Tick(tickLength);
                 currentTick++;
-                nextTick += TickLength;
+                nextTick += tickLength;
             }
 
             // Если отставание осталось — не копим долг, догоняем от текущего момента.
-            if (now >= nextTick) nextTick = now + TickLength;
+            if (now >= nextTick) nextTick = now + tickLength;
 
             if (now - lastRender >= TimeSpan.FromSeconds(1))
             {

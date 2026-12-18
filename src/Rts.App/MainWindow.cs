@@ -117,7 +117,7 @@ internal sealed class MainWindow : Window
             else if (e.Key == Key.F11)
                 WindowState = WindowState == WindowState.FullScreen ? WindowState.Normal : WindowState.FullScreen;
         };
-        _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(_client.TickIntervalMilliseconds) };
         _timer.Tick += (_, _) => RunInteraction(() => { if (!_paused) _client.Tick(_timer.Interval); _map.InvalidateVisual(); }, clearError: false);
         _timer.Start();
         Closed += (_, _) => _timer.Stop();
@@ -135,7 +135,9 @@ internal sealed class MainWindow : Window
     private void BuildLobby()
     {
         _lobby.Children.Add(new TextBlock { Text = "Флот", FontSize = 18, FontWeight = FontWeight.Bold });
-        var columns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
+        // Команды идут друг под другом: в тайловом окне боковая панель узкая,
+        // и две колонки не помещаются по ширине (правая секция обрезалась).
+        var columns = new StackPanel { Orientation = Orientation.Vertical, Spacing = 6 };
         foreach (var team in _client.LobbyTeams.Select((players, index) => (Players: players, Team: index == 0 ? "Команда A" : "Команда B")))
         {
             var teamSection = new StackPanel { Spacing = 4, Margin = new Thickness(0, 5, 0, 8) };
@@ -150,7 +152,7 @@ internal sealed class MainWindow : Window
                 foreach (var shipClass in new[] { "medium", "light", "scout" })
                 {
                     var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
-                    var label = new TextBlock { Width = 136, VerticalAlignment = VerticalAlignment.Center };
+                    var label = new TextBlock { Width = 150, FontSize = 15, VerticalAlignment = VerticalAlignment.Center };
                     _fleetLabels[(player, shipClass)] = label;
                     var minus = new Button { Content = "−", Width = 32 };
                     minus.Click += (_, _) => ChangeFleet(player, shipClass, -1);
@@ -183,7 +185,7 @@ internal sealed class MainWindow : Window
         var spent = counts.Sum(pair => pair.Value * costs.ShipClasses[pair.Key].Cost);
         var proposed = spent + (changed - counts[shipClass]) * price;
         if (changed == counts[shipClass] && delta > 0) _interactionError = "Достигнут лимит этого класса";
-        else if (delta > 0 && total > costs.MaxShipsPerFleet) _interactionError = "Достигнут лимит 12 кораблей";
+        else if (delta > 0 && total > costs.MaxShipsPerFleet) _interactionError = $"Достигнут лимит {costs.MaxShipsPerFleet} кораблей";
         else if (delta > 0 && proposed > costs.PurchaseCapPoints) _interactionError = "Недостаточно закупочных очков";
         else { counts[shipClass] = changed; _interactionError = null; }
         UpdateFleetLabels();
@@ -197,7 +199,7 @@ internal sealed class MainWindow : Window
         {
             var counts = _fleetCounts[player];
             var spent = counts.Sum(pair => pair.Value * config.ShipClasses[pair.Key].Cost);
-            _fleetBudgets[player].Text = $"Потрачено {spent} / {config.PurchaseCapPoints} · остаток {config.PurchaseCapPoints - spent} · {counts.Values.Sum()}/12";
+            _fleetBudgets[player].Text = $"Потрачено {spent} / {config.PurchaseCapPoints} · остаток {config.PurchaseCapPoints - spent} · {counts.Values.Sum()}/{config.MaxShipsPerFleet}";
             foreach (var shipClass in new[] { "medium", "light", "scout" })
                 _fleetLabels[(player, shipClass)].Text = $"{shipClass} · {config.ShipClasses[shipClass].Cost} очков: {counts[shipClass]}";
         }

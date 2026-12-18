@@ -17,6 +17,8 @@ internal sealed class GameClient
 
     public GameClient(RulesConfig? config = null) => _config = config ?? new RulesConfig();
     public MovementConfig Movement => _config.Movement;
+    public int TickIntervalMilliseconds => _config.Movement.TickIntervalMilliseconds;
+    public BalanceConfig FleetRules => _config.Fleet;
     public int CaptureSeconds => _config.Mode.CaptureSeconds;
     public IReadOnlyList<string> Events => _events.ToArray();
     public bool LobbyActive { get; private set; } = true;
@@ -70,8 +72,10 @@ internal sealed class GameClient
             if (counts.Keys.Any(key => !classes.Contains(key, StringComparer.Ordinal)))
                 throw new InvalidOperationException($"Неизвестный класс флота игрока {player.Value}");
             var total = counts.Values.Sum();
-            if (classes.Any(c => !counts.TryGetValue(c, out var count) || count is < 0 or > 6) || total is < 1 or > 12)
-                throw new InvalidOperationException($"Флот игрока {player.Value}: от 1 до 6 кораблей каждого класса, всего не больше 12");
+            var maxPerClass = _config.Fleet.MaxShipsPerClass;
+            var maxPerFleet = _config.Fleet.MaxShipsPerFleet;
+            if (classes.Any(c => !counts.TryGetValue(c, out var count) || count < 0 || count > maxPerClass) || total < 1 || total > maxPerFleet)
+                throw new InvalidOperationException($"Флот игрока {player.Value}: от 1 до {maxPerClass} кораблей каждого класса, всего не больше {maxPerFleet}");
             var cost = counts.Sum(pair => pair.Value * _config.Fleet.ShipClasses[pair.Key].Cost);
             if (cost > _config.Fleet.PurchaseCapPoints)
                 throw new InvalidOperationException($"Флот игрока {player.Value} стоит {cost}, бюджет {_config.Fleet.PurchaseCapPoints}");
@@ -183,7 +187,7 @@ internal sealed class GameClient
         _previousState = current;
     }
 
-    private static bool IsNearMeteor(ShipPosition oldShip, ShipPosition ship, IReadOnlyList<MeteorState>? oldMeteors, IReadOnlyList<MeteorState>? meteors)
+    private bool IsNearMeteor(ShipPosition oldShip, ShipPosition ship, IReadOnlyList<MeteorState>? oldMeteors, IReadOnlyList<MeteorState>? meteors)
     {
         var before = oldMeteors ?? Array.Empty<MeteorState>();
         var after = meteors ?? Array.Empty<MeteorState>();
@@ -191,9 +195,9 @@ internal sealed class GameClient
         {
             var newMeteor = after.FirstOrDefault(m => m.Id == oldMeteor.Id);
             var end = newMeteor?.Position ?? oldMeteor.Position;
-            if (DistanceBetweenSegments(oldMeteor.Position, end, oldShip, ship) <= oldMeteor.Radius + 16) return true;
+            if (DistanceBetweenSegments(oldMeteor.Position, end, oldShip, ship) <= oldMeteor.Radius + _config.Movement.MeteorLogClearanceRadius) return true;
         }
-        return after.Any(m => m.Position.DistanceTo(ship) <= m.Radius + 16 || m.Position.DistanceTo(oldShip) <= m.Radius + 16);
+        return after.Any(m => m.Position.DistanceTo(ship) <= m.Radius + _config.Movement.MeteorLogClearanceRadius || m.Position.DistanceTo(oldShip) <= m.Radius + _config.Movement.MeteorLogClearanceRadius);
     }
 
     private static double DistanceBetweenSegments(ShipPosition a, ShipPosition b, ShipPosition c, ShipPosition d)

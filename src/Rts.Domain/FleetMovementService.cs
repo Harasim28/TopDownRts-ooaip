@@ -120,6 +120,11 @@ public sealed class FleetMovementService : IFleetMovementService
 
     public void RegisterShip(MoveKey key, string shipClass, ShipPosition at)
     {
+        if (!IsFinite(at))
+        {
+            throw new ArgumentException("Начальная позиция должна иметь конечные координаты", nameof(at));
+        }
+
         if (_units.ContainsKey(key))
         {
             throw new InvalidOperationException($"Корабль {key} уже зарегистрирован на карте");
@@ -139,6 +144,15 @@ public sealed class FleetMovementService : IFleetMovementService
     {
         var unit = Require(key);
         ArgumentNullException.ThrowIfNull(path);
+        // Validate the full route before changing path or cached obstacle state.
+        foreach (var waypoint in path)
+        {
+            if (!IsFinite(waypoint.Point))
+            {
+                throw new ArgumentException("Координаты каждой точки маршрута должны быть конечными", nameof(path));
+            }
+        }
+
         // Direct service clients commonly pass obstacles only to Tick; remember them so later
         // click-issued paths are clipped against the same static map.
         if (_obstacles.Count == 0 && unit.Obstacles.Count > 0) _obstacles = unit.Obstacles;
@@ -158,8 +172,9 @@ public sealed class FleetMovementService : IFleetMovementService
                 break;
             }
 
-            clipped.Enqueue(waypoint);
-            cursor = waypoint.Point;
+            var point = ClipToMap(waypoint.Point);
+            clipped.Enqueue(waypoint with { Point = point });
+            cursor = point;
         }
 
         unit.Path = clipped;
@@ -169,12 +184,6 @@ public sealed class FleetMovementService : IFleetMovementService
 
     public void Tick(TimeSpan span, IReadOnlyList<StaticMeteor>? obstacles)
     {
-        if (obstacles is not null)
-        {
-            _obstacles = obstacles;
-            foreach (var unit in _units.Values) unit.Obstacles = obstacles;
-        }
-
         if (span < TimeSpan.Zero)
         {
             throw new ArgumentOutOfRangeException(nameof(span), span, "Тик не может быть отрицательным");
@@ -183,6 +192,12 @@ public sealed class FleetMovementService : IFleetMovementService
         if (span == TimeSpan.Zero)
         {
             return;
+        }
+
+        if (obstacles is not null)
+        {
+            _obstacles = obstacles;
+            foreach (var unit in _units.Values) unit.Obstacles = obstacles;
         }
 
         var seconds = span.TotalSeconds;
@@ -202,7 +217,10 @@ public sealed class FleetMovementService : IFleetMovementService
     /// </summary>
     public void AddFuel(MoveKey key, double amount)
     {
-        ArgumentOutOfRangeException.ThrowIfNegative(amount);
+        if (!double.IsFinite(amount) || amount < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(amount), amount, "Количество топлива должно быть конечным и неотрицательным");
+        }
         var unit = Require(key);
         unit.Fuel = Math.Min(_config.FuelCapacity, unit.Fuel + amount);
     }
@@ -362,6 +380,13 @@ public sealed class FleetMovementService : IFleetMovementService
 
         return (start + segment.Scaled(t), t);
     }
+
+    private static bool IsFinite(ShipPosition point) =>
+        double.IsFinite(point.X) && double.IsFinite(point.Y);
+
+    private ShipPosition ClipToMap(ShipPosition point) => new(
+        Math.Clamp(point.X, 0, _config.MapWidth),
+        Math.Clamp(point.Y, 0, _config.MapHeight));
 
     private Unit Require(MoveKey key) =>
         _units.TryGetValue(key, out var unit)

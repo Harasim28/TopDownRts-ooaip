@@ -113,6 +113,8 @@ public sealed record RulesConfig
         };
         return defaults with
         {
+            MaxShipsPerFleet = BoundedPositive(dto?.MaxShipsPerFleet, defaults.MaxShipsPerFleet, "fleet.maxShipsPerFleet"),
+            MaxShipsPerClass = BoundedPositive(dto?.MaxShipsPerClass, defaults.MaxShipsPerClass, "fleet.maxShipsPerClass"),
             PurchaseCapPoints = budget,
             MediumShipPrice = medium,
             LightShipPrice = light,
@@ -206,6 +208,8 @@ public sealed record RulesConfig
             FuelCapacity = Move(dto.FuelCapacity, MovementConfig.DefaultFuelCapacity, "movement.fuelCapacity", DomainRules.MovementPositive),
             FuelRegenPerSecond = Move(dto.FuelRegenPerSecond, MovementConfig.DefaultFuelRegenPerSecond, "movement.fuelRegenPerSecond", DomainRules.MovementNonNegative),
             ShipClearanceRadius = ShipClearanceRadius(dto.ShipClearanceRadius),
+            MeteorLogClearanceRadius = MeteorLogClearanceRadius(dto.MeteorLogClearanceRadius),
+            TickIntervalMilliseconds = TickInterval(dto.TickIntervalMilliseconds),
             MeteorSeed = dto.MeteorSeed ?? MovementConfig.DefaultMeteorSeed,
             MeteorStaticCount = MeteorCount(dto.MeteorStaticCount),
             MeteorRadius = Move(dto.MeteorRadius, MovementConfig.DefaultMeteorRadius, "movement.meteorRadius", DomainRules.MovementPositive),
@@ -241,6 +245,22 @@ public sealed record RulesConfig
             MeteorMinFlightRadius = meteorMinRadius,
             MeteorMaxFlightRadius = meteorMaxRadius,
         };
+    }
+
+    private static double MeteorLogClearanceRadius(double? value)
+    {
+        var radius = value ?? MovementConfig.DefaultMeteorLogClearanceRadius;
+        if (!double.IsFinite(radius) || radius < 0 || radius > 100)
+            throw new RulesConfigException("movement.meteorLogClearanceRadius", "значение должно быть конечным и в диапазоне [0, 100]");
+        return radius;
+    }
+
+    private static int TickInterval(int? value)
+    {
+        var interval = value ?? MovementConfig.DefaultTickIntervalMilliseconds;
+        if (interval is < 1 or > MovementConfig.MaximumTickIntervalMilliseconds)
+            throw new RulesConfigException("movement.tickIntervalMilliseconds", "значение должно быть в диапазоне 1..5000 мс");
+        return interval;
     }
 
     private static double ShipClearanceRadius(double? value)
@@ -480,6 +500,8 @@ public sealed record RulesConfig
         public double? FuelCapacity { get; set; }
         public double? FuelRegenPerSecond { get; set; }
         public double? ShipClearanceRadius { get; set; }
+        public double? MeteorLogClearanceRadius { get; set; }
+        public int? TickIntervalMilliseconds { get; set; }
         public int? MeteorSeed { get; set; }
         public int? MeteorStaticCount { get; set; }
         public double? MeteorRadius { get; set; }
@@ -497,6 +519,8 @@ public sealed record RulesConfig
     private sealed class FleetDto
     {
         public int? StartingBudget { get; set; }
+        public int? MaxShipsPerFleet { get; set; }
+        public int? MaxShipsPerClass { get; set; }
         public FleetPricesDto? Prices { get; set; }
     }
 

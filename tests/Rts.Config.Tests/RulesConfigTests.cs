@@ -20,6 +20,18 @@ public class RulesConfigTests
     // --- happy path ---
 
     [Fact]
+    public void Тик_и_лимиты_клиентского_слоя_берутся_из_правил()
+    {
+        var defaults = RulesConfig.Parse("{}");
+        Assert.Equal(500, defaults.Movement.TickIntervalMilliseconds);
+
+        var configured = RulesConfig.Parse("""{"movement":{"tickIntervalMilliseconds":750},"fleet":{"startingBudget":100,"maxShipsPerFleet":3,"maxShipsPerClass":2}}""");
+        Assert.Equal(750, configured.Movement.TickIntervalMilliseconds);
+        Assert.Equal(3, configured.Fleet.MaxShipsPerFleet);
+        Assert.Equal(2, configured.Fleet.MaxShipsPerClass);
+    }
+
+    [Fact]
     public void Эталонный_файл_даёт_дефолтные_правила_движение_и_рейтинг()
     {
         var config = RulesConfig.Load("rules.example.json");

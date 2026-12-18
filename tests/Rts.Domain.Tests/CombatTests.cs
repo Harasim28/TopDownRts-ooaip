@@ -210,7 +210,7 @@ public class CombatTests
         var defenderOwner = new PlayerId("right");
         movement.RegisterShip(new MoveKey(attackerOwner, attacker.Id), "medium", new ShipPosition(0, 0));
         movement.RegisterShip(new MoveKey(defenderOwner, z.Id), "medium", new ShipPosition(10, 0));
-        movement.RegisterShip(new MoveKey(defenderOwner, a.Id), "medium", new ShipPosition(-10, 0));
+        movement.RegisterShip(new MoveKey(defenderOwner, a.Id), "medium", new ShipPosition(0, 10));
         var combat = TestDomain.Factory.CreateCombat(TestBalance.Balance);
         ((ICombatPositionTuning)combat).SetPositionProvider(movement.PositionOf);
 
