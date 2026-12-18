@@ -23,6 +23,10 @@ public class RulesConfigTests
     public void Эталонный_файл_даёт_дефолтные_правила_движение_и_рейтинг()
     {
         var config = RulesConfig.Load("rules.example.json");
+        Assert.Equal(100, config.Fleet.PurchaseCapPoints);
+        Assert.Equal(30, config.Fleet.ShipClasses["medium"].Cost);
+        Assert.Equal(20, config.Fleet.ShipClasses["light"].Cost);
+        Assert.Equal(10, config.Fleet.ShipClasses["scout"].Cost);
 
         var expectedMode = HostRuleSet.Default();
         Assert.Equal(expectedMode.Mode, config.Mode.Mode);
@@ -43,6 +47,7 @@ public class RulesConfigTests
         Assert.Equal(expectedMovement.AfterburnerFuelPerSecond, config.Movement.AfterburnerFuelPerSecond);
         Assert.Equal(expectedMovement.FuelCapacity, config.Movement.FuelCapacity);
         Assert.Equal(expectedMovement.FuelRegenPerSecond, config.Movement.FuelRegenPerSecond);
+        Assert.Equal(expectedMovement.ShipClearanceRadius, config.Movement.ShipClearanceRadius);
 
         // словари — поэлементно, без опоры на семантику сравнения словарей в xunit
         Assert.Equal(expectedMovement.BasePoints.Count, config.Movement.BasePoints.Count);
@@ -68,6 +73,40 @@ public class RulesConfigTests
         Assert.Equal(expectedRating.NoviceGamesThreshold, config.Rating.NoviceGamesThreshold);
         Assert.Equal(expectedRating.MasterRatingThreshold, config.Rating.MasterRatingThreshold);
         Assert.Equal(expectedRating.DrawScore, config.Rating.DrawScore);
+    }
+
+    [Theory]
+    [InlineData("startingBudget", 0)]
+    [InlineData("startingBudget", 10001)]
+    [InlineData("medium", 0)]
+    [InlineData("medium", 10001)]
+    [InlineData("light", -2)]
+    [InlineData("scout", 10001)]
+    public void Fleet_JSON_rejects_nonpositive_or_excessive_values(string key, int value)
+    {
+        var json = key == "startingBudget"
+            ? $"{{ \"fleet\": {{ \"startingBudget\": {value} }} }}"
+            : $"{{ \"fleet\": {{ \"prices\": {{ \"{key}\": {value} }} }} }}";
+        Assert.Throws<RulesConfigException>(() => RulesConfig.Parse(json));
+    }
+
+    [Fact]
+    public void Fleet_JSON_updates_domain_class_prices()
+    {
+        var config = RulesConfig.Parse("""{ "fleet": { "startingBudget": 75, "prices": { "medium": 25, "light": 15, "scout": 5 } } }""");
+        Assert.Equal(75, config.Fleet.PurchaseCapPoints);
+        Assert.Equal(25, config.Fleet.ShipClasses["medium"].Cost);
+        Assert.Equal(15, config.Fleet.ShipClasses["light"].Cost);
+        Assert.Equal(5, config.Fleet.ShipClasses["scout"].Cost);
+    }
+
+    [Fact]
+    public void Радиус_клиренса_поддерживает_дефолт_и_валидацию()
+    {
+        Assert.Equal(10, RulesConfig.Parse("{}").Movement.ShipClearanceRadius);
+        Assert.Equal(25, RulesConfig.Parse("""{ "movement": { "shipClearanceRadius": 25 } }""").Movement.ShipClearanceRadius);
+        Assert.Throws<RulesConfigException>(() => RulesConfig.Parse("""{ "movement": { "shipClearanceRadius": -1 } }"""));
+        Assert.Throws<RulesConfigException>(() => RulesConfig.Parse("""{ "movement": { "shipClearanceRadius": 101 } }"""));
     }
 
     [Fact]

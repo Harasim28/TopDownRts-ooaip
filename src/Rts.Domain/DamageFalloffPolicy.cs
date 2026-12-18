@@ -66,10 +66,13 @@ public sealed class DamageFalloffPolicy : IShotDamageModifier
         _weaponRange = weaponRange;
     }
 
+    public double DistanceBetween(PlayerId attacker, ShipUnit attackerShip, PlayerId target, ShipUnit targetShip) =>
+        _positionOf(new MoveKey(attacker, attackerShip.Id))
+            .DistanceTo(_positionOf(new MoveKey(target, targetShip.Id)));
+
     public double ShotMultiplierOf(PlayerId attacker, ShipUnit attackerShip, PlayerId target, ShipUnit targetShip)
     {
-        var distance = _positionOf(new MoveKey(attacker, attackerShip.Id))
-            .DistanceTo(_positionOf(new MoveKey(target, targetShip.Id)));
+        var distance = DistanceBetween(attacker, attackerShip, target, targetShip);
         if (distance <= _config.CloseRange)
         {
             return 1.0; // «близко»: урон полный

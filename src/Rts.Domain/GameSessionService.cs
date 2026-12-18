@@ -28,6 +28,7 @@ public sealed class GameSessionService : IGameSession
     private static readonly Team TeamB = new(1);
 
     private readonly IMatchOrchestrator _orchestrator;
+    private readonly IFleetRegistry _fleets;
     private readonly ICombatService _combat;
     private readonly IBaseControlService _bases;
     private readonly IFleetMovementService _movement;
@@ -40,6 +41,7 @@ public sealed class GameSessionService : IGameSession
     private readonly IPolicyRatingRepository? _policyRatings;
     private readonly IClassRolesPolicy? _classRoles;          // спец-роли классов; null — дефолт выключено
     private readonly MovementConfig _movementConfig;          // числа движения (бак — в снапшоте аур)
+    private readonly BalanceConfig _fleetRules;
     private readonly List<Lane> _lanes = new();
     private readonly Dictionary<MoveKey, (ShipUnit Ship, PlayerId Player)> _spawned = new();
     private readonly Dictionary<PlayerId, bool> _isTeamAByPlayer = new();
@@ -66,6 +68,7 @@ public sealed class GameSessionService : IGameSession
         Rules = rules ?? throw new ArgumentNullException(nameof(rules));
         _tuning = tuning ?? GameSessionTuning.Default();
         balance ??= new BalanceConfig();
+        _fleetRules = balance;
         factory ??= new InMemoryDomainFactory();
         _classRoles = classRoles; // спец-роли; null — дефолт выключено
         // Внешний репозиторий — приоритет: сессия не создаёт приватное хранилище, а использует
@@ -119,7 +122,9 @@ public sealed class GameSessionService : IGameSession
         }
 
         _combat = factory.CreateCombat(balance, AggregateShotModifier.Combine(shotModifiers));
+
         var fleets = factory.CreateFleetRegistry(balance);
+        _fleets = fleets;
         _orchestrator = factory.CreateOrchestrator(Lobby, fleets, _combat);
         _bases = new BaseControlService(Rules);
 
@@ -167,6 +172,10 @@ public sealed class GameSessionService : IGameSession
     public SessionOutcome Outcome => _outcome;
 
     public Team? Winner => _winner;
+
+    public BalanceConfig FleetRules => _fleetRules;
+
+    public Fleet? GetFleet(PlayerId player) => _fleets.TryGetFleet(LaneOf(player).Match.Id, player);
 
     public void SetFleet(PlayerId player, IReadOnlyList<ShipUnit> ships)
     {

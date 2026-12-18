@@ -74,6 +74,7 @@ public record MovementConfig
 
     /// <summary>Регенерация топлива, ед/сек, в обычном ходу (в форсаже — нет). Дефолт (2), не подтверждено.</summary>
     public const double DefaultFuelRegenPerSecond = 2;
+    public const double DefaultShipClearanceRadius = 10;
 
     public const int DefaultMeteorSeed = 1;
     public const int DefaultMeteorStaticCount = 12;
@@ -153,6 +154,8 @@ public record MovementConfig
     public double FuelCapacity { get; init; } = DefaultFuelCapacity; // дефолт (100), не подтверждено
 
     public double FuelRegenPerSecond { get; init; } = DefaultFuelRegenPerSecond; // дефолт (2/с), не подтверждено
+
+    public double ShipClearanceRadius { get; init; } = DefaultShipClearanceRadius;
 
     /// <summary>Множитель скорости класса: известный класс — словарь, иной — UnknownClassSpeedMultiplier.</summary>
     public double SpeedMultiplierOf(string @class) =>

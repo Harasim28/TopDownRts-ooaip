@@ -1,4 +1,12 @@
 {
+  "fleet": {
+    "startingBudget": 100,
+    "prices": {
+      "medium": 30,
+      "light": 20,
+      "scout": 10
+    }
+  },
   "mode": {
     "type": "BaseControl",
     "holdAllBasesMinutes": 10,
@@ -31,6 +39,7 @@
     "afterburnerFuelPerSecond": 10,
     "fuelCapacity": 100,
     "fuelRegenPerSecond": 2,
+    "shipClearanceRadius": 10,
     "meteorSeed": 1,
     "meteorStaticCount": 12,
     "meteorRadius": 35,

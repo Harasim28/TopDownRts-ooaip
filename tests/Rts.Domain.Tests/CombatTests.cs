@@ -135,6 +135,33 @@ public class CombatTests
     }
 
     [Fact]
+    public void Симметричные_армии_не_теряют_первые_корабли_синхронно()
+    {
+        var positions = new Dictionary<MoveKey, ShipPosition>();
+        var left = Fleet("left", new Team(0), Ship("a1", 15, 0), Ship("a2", 15, 0));
+        var right = Fleet("right", new Team(1), Ship("b1", 5, 0), Ship("b2", 40, 0));
+        positions[new MoveKey(left.Owner, left.Ships[0].Id)] = new ShipPosition(0, 0);
+        positions[new MoveKey(left.Owner, left.Ships[1].Id)] = new ShipPosition(500, 500);
+        positions[new MoveKey(right.Owner, right.Ships[0].Id)] = new ShipPosition(10, 0);
+        positions[new MoveKey(right.Owner, right.Ships[1].Id)] = new ShipPosition(520, 500);
+        var combat = TestDomain.Factory.CreateCombat(TestBalance.Balance);
+        ((ICombatPositionTuning)combat).SetPositionProvider(key => positions[key]);
+        ((ICombatPositionTuning)combat).SetWeaponRange(1000);
+        ((ICombatShotTuning)combat).SetShotModifier(new DamageFalloffPolicy(key => positions[key], 1000, new DamageFalloffConfig { CloseRange = 5, FarFloor = 0.1 }));
+        var battle = combat.Start(new MatchId("asymmetric-casualties"), left, right);
+
+        var firstTick = combat.Tick(battle);
+        Assert.Contains(firstTick.Battle.TeamA.Ships, ship => ship.Hull != 0);
+        Assert.Contains(firstTick.Battle.TeamB.Ships, ship => ship.Hull != 0);
+        var hullsA = firstTick.Battle.TeamA.Ships.Select(ship => ship.Hull).ToArray();
+        var hullsB = firstTick.Battle.TeamB.Ships.Select(ship => ship.Hull).ToArray();
+        Assert.NotEqual(string.Join(',', hullsA), string.Join(',', hullsB));
+        var destroyedA = firstTick.Battle.TeamA.Ships.Count(ship => ship.Destroyed);
+        var destroyedB = firstTick.Battle.TeamB.Ships.Count(ship => ship.Destroyed);
+        Assert.NotEqual(destroyedA, destroyedB);
+    }
+
+    [Fact]
     public void Два_корабля_урон_распределяется_по_живым()
     {
         var combat = TestDomain.Factory.CreateCombat(TestBalance.Balance);
@@ -144,8 +171,48 @@ public class CombatTests
 
         var tick = combat.Tick(battle);
 
-        // урон 10 нацелен на ПЕРВЫЙ живой корабль команды B → hull 90, второй цел
         Assert.Equal(90, tick.Battle.TeamB.Ships[0].Hull);
         Assert.Equal(100, tick.Battle.TeamB.Ships[1].Hull);
+    }
+
+    [Fact]
+    public void Ближайшая_цель_получает_урон_даже_если_она_вторая_в_списке()
+    {
+        var movement = new FleetMovementService(new MovementConfig());
+        var a = Fleet("a", new Team(0), Ship("attacker", 1000, 0));
+        var far = Ship("far", 1000, 0);
+        var near = Ship("near", 1000, 0);
+        var b = Fleet("b", new Team(1), far, near);
+        movement.RegisterShip(new MoveKey(a.Owner, a.Ships[0].Id), "medium", new ShipPosition(0, 0));
+        movement.RegisterShip(new MoveKey(b.Owner, far.Id), "medium", new ShipPosition(100, 0));
+        movement.RegisterShip(new MoveKey(b.Owner, near.Id), "medium", new ShipPosition(10, 0));
+        var combat = TestDomain.Factory.CreateCombat(TestBalance.Balance);
+        ((ICombatPositionTuning)combat).SetPositionProvider(movement.PositionOf);
+
+        var tick = combat.Tick(combat.Start(new MatchId("m1"), a, b));
+
+        Assert.Equal(1000, tick.Battle.TeamB.Ships[0].Hull);
+        Assert.Equal(990, tick.Battle.TeamB.Ships[1].Hull);
+    }
+
+    [Fact]
+    public void Равная_дистанция_выбирает_минимальный_ShipId_детерминированно()
+    {
+        var movement = new FleetMovementService(new MovementConfig());
+        var attacker = Ship("attacker", 100, 0);
+        var z = Ship("z", 100, 0);
+        var a = Ship("a", 100, 0);
+        var attackerOwner = new PlayerId("left");
+        var defenderOwner = new PlayerId("right");
+        movement.RegisterShip(new MoveKey(attackerOwner, attacker.Id), "medium", new ShipPosition(0, 0));
+        movement.RegisterShip(new MoveKey(defenderOwner, z.Id), "medium", new ShipPosition(10, 0));
+        movement.RegisterShip(new MoveKey(defenderOwner, a.Id), "medium", new ShipPosition(-10, 0));
+        var combat = TestDomain.Factory.CreateCombat(TestBalance.Balance);
+        ((ICombatPositionTuning)combat).SetPositionProvider(movement.PositionOf);
+
+        var tick = combat.Tick(combat.Start(new MatchId("m1"), Fleet("left", new Team(0), attacker), Fleet("right", new Team(1), z, a)));
+
+        Assert.Equal(100, tick.Battle.TeamB.Ships[0].Hull);
+        Assert.Equal(90, tick.Battle.TeamB.Ships[1].Hull);
     }
 }

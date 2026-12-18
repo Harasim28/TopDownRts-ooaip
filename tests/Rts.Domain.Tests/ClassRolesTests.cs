@@ -149,6 +149,7 @@ public class ClassRolesTests
         combat.SetShotModifier(new ClassRolesService()); // уклонение — через модификатор урона выстрела
         var a = new Fleet(P1, TeamA, [Ship("as", "scout")]);                       // 30/10
         var b = new Fleet(P3, TeamB, [Ship("b1", "light"), Ship("b2", "light")]);  // 50/20
+        ((ICombatPositionTuning)combat).SetPositionProvider(_ => new ShipPosition(0, 0));
         var battle = combat.Start(new MatchId("m"), a, b);
 
         var tick = combat.Tick(battle);

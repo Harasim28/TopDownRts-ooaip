@@ -86,6 +86,33 @@ public class DamageFalloffTests
         Assert.Equal(0, tick.HullDamageToTeamB);
     }
 
+    [Fact]
+    public void По_дистанционному_спаду_ближняя_цель_получает_больше_урона()
+    {
+        var positions = new Dictionary<MoveKey, ShipPosition>
+        {
+            [new MoveKey(PA, new ShipId("a"))] = new(0, 0),
+            [new MoveKey(PB, new ShipId("near"))] = new(100, 0),
+            [new MoveKey(PB, new ShipId("far"))] = new(800, 0),
+        };
+        var movement = new FleetMovementService(new MovementConfig());
+        foreach (var (key, position) in positions)
+            movement.RegisterShip(key, "medium", position);
+        var combat = new CombatService(TestBalance.Balance);
+        combat.SetPositionProvider(movement.PositionOf);
+        combat.SetWeaponRange(1000);
+        combat.SetShotModifier(new DamageFalloffPolicy(movement.PositionOf, 1000,
+            new DamageFalloffConfig { CloseRange = 50, FarFloor = 0.1 }));
+        var battle = combat.Start(new MatchId("falloff-near-far"),
+            new Fleet(PA, TeamA, [Ship("a")]),
+            new Fleet(PB, TeamB, [Ship("near"), Ship("far")]));
+
+        var result = combat.Tick(battle);
+
+        Assert.True(result.Battle.TeamB.Ships[0].Hull < 50); // выбранная ближайшая цель получила урон
+        Assert.Equal(50, result.Battle.TeamB.Ships[1].Hull); // дальняя цель не выбрана
+    }
+
     // ---- Сессия: спад через тик боёв; def null — прежнее поведение ----
 
     private static (RoomService Rooms, RoomId Room) BuildRoom()

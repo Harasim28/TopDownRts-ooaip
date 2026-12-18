@@ -56,6 +56,7 @@ public sealed class FleetMovementService : IFleetMovementService
         public ShipPosition? BlockedAt;
         public double ClassMultiplier;
         public Queue<Waypoint> Path = new();
+        public IReadOnlyList<StaticMeteor> Obstacles = Array.Empty<StaticMeteor>();
     }
 
     private readonly MovementConfig _config;
@@ -86,6 +87,10 @@ public sealed class FleetMovementService : IFleetMovementService
         if (!double.IsFinite(config.FuelRegenPerSecond) || config.FuelRegenPerSecond < 0)
         {
             throw new ArgumentOutOfRangeException(nameof(config.FuelRegenPerSecond));
+        }
+        if (!double.IsFinite(config.ShipClearanceRadius) || config.ShipClearanceRadius < 0 || config.ShipClearanceRadius > 100)
+        {
+            throw new ArgumentOutOfRangeException(nameof(config.ShipClearanceRadius));
         }
 
         ArgumentNullException.ThrowIfNull(config.BasePoints);
@@ -134,7 +139,30 @@ public sealed class FleetMovementService : IFleetMovementService
     {
         var unit = Require(key);
         ArgumentNullException.ThrowIfNull(path);
-        unit.Path = new Queue<Waypoint>(path);
+        // Direct service clients commonly pass obstacles only to Tick; remember them so later
+        // click-issued paths are clipped against the same static map.
+        if (_obstacles.Count == 0 && unit.Obstacles.Count > 0) _obstacles = unit.Obstacles;
+        var clipped = new Queue<Waypoint>();
+        var cursor = unit.Position;
+        foreach (var waypoint in path)
+        {
+            var hit = _obstacles
+                .Select(candidate => (Meteor: candidate, Hit: FirstCircleIntersection(cursor, waypoint.Point, candidate, _config.ShipClearanceRadius)))
+                .Where(candidate => candidate.Hit is not null)
+                .OrderBy(candidate => candidate.Hit!.Value.Parameter)
+                .FirstOrDefault();
+
+            if (hit.Hit is { } intersection)
+            {
+                clipped.Enqueue(waypoint with { Point = intersection.Position });
+                break;
+            }
+
+            clipped.Enqueue(waypoint);
+            cursor = waypoint.Point;
+        }
+
+        unit.Path = clipped;
     }
 
     public void Tick(TimeSpan span) => Tick(span, null);
@@ -144,6 +172,7 @@ public sealed class FleetMovementService : IFleetMovementService
         if (obstacles is not null)
         {
             _obstacles = obstacles;
+            foreach (var unit in _units.Values) unit.Obstacles = obstacles;
         }
 
         if (span < TimeSpan.Zero)
@@ -182,6 +211,14 @@ public sealed class FleetMovementService : IFleetMovementService
 
     private void MoveUnit(Unit unit, double seconds)
     {
+        if (PushOutOfObstacles(unit))
+        {
+            unit.Path.Clear();
+            unit.BlockedAt = null;
+            unit.Fuel = Math.Min(_config.FuelCapacity, unit.Fuel + _config.FuelRegenPerSecond * seconds);
+            return;
+        }
+
         var remaining = seconds;
         double boostedTime = 0; // время на форсаже (жжёт топливо, без регена)
         double plainTime = 0;   // время в обычном ходу (регенерация)
@@ -195,11 +232,15 @@ public sealed class FleetMovementService : IFleetMovementService
                         * unit.ClassMultiplier
                         * (boost ? _config.AfterburnerSpeedMultiplier : 1.0);
             var distance = unit.Position.DistanceTo(waypoint.Point);
-            var obstacleDistance = DistanceToFirstObstacle(unit.Position, waypoint.Point);
-            if (obstacleDistance < distance)
+            var obstacleHit = _obstacles
+                .Select(obstacle => FirstCircleIntersection(unit.Position, waypoint.Point, obstacle, _config.ShipClearanceRadius))
+                .Where(hit => hit is { Parameter: > 0 and < 1 })
+                .OrderBy(hit => hit!.Value.Parameter)
+                .FirstOrDefault();
+            if (obstacleHit is { } hit)
             {
-                distance = obstacleDistance;
-                unit.BlockedAt = unit.Position.StepToward(waypoint.Point, distance);
+                distance = Math.Min(distance, hit.Position.DistanceTo(unit.Position));
+                unit.BlockedAt = hit.Position;
             }
             var availableTravelTime = boost
                 ? Math.Min(remaining, unit.Fuel / _config.AfterburnerFuelPerSecond)
@@ -209,7 +250,18 @@ public sealed class FleetMovementService : IFleetMovementService
 
             if (travel > 0)
             {
-                unit.Position = unit.Position.StepToward(waypoint.Point, travel);
+                if (obstacleHit is { } collision && collision.Parameter < 1
+                    && unit.Position.DistanceTo(collision.Position) <= travel + 1e-8)
+                {
+                    unit.Position = collision.Position;
+                    unit.Path.Clear();
+                    unit.BlockedAt = null;
+                    remaining = 0;
+                }
+                else
+                {
+                    unit.Position = unit.Position.StepToward(waypoint.Point, travel);
+                }
                 remaining -= spent;
                 if (boost)
                 {
@@ -235,7 +287,7 @@ public sealed class FleetMovementService : IFleetMovementService
             }
             else if (unit.Position == waypoint.Point)
             {
-                unit.Path.Dequeue(); // доехали до точки — снимаем её (дальше стоит)
+                if (unit.Path.Count > 0) unit.Path.Dequeue(); // доехали до точки — снимаем её (дальше стоит)
             }
         }
 
@@ -253,25 +305,62 @@ public sealed class FleetMovementService : IFleetMovementService
     }
 
 
-    private double DistanceToFirstObstacle(ShipPosition start, ShipPosition target)
+    private bool PushOutOfObstacles(Unit unit)
     {
-        var delta = target - start;
-        var length = delta.Length();
-        if (length <= 0) return double.PositiveInfinity;
-        var direction = delta.Scaled(1 / length);
-        var nearest = double.PositiveInfinity;
+        var pushed = false;
         foreach (var obstacle in _obstacles)
         {
-            var relative = obstacle.Position - start;
-            var projection = relative.X * direction.X + relative.Y * direction.Y;
-            if (projection <= 0) continue;
-            var perpendicularSquared = relative.X * relative.X + relative.Y * relative.Y - projection * projection;
-            var radiusSquared = obstacle.Radius * obstacle.Radius;
-            if (perpendicularSquared > radiusSquared) continue;
-            var hit = projection - Math.Sqrt(Math.Max(0, radiusSquared - perpendicularSquared));
-            if (hit >= 0 && hit <= length && hit < nearest) nearest = hit;
+            var radius = obstacle.Radius + _config.ShipClearanceRadius;
+            var offset = unit.Position - obstacle.Position;
+            var distance = offset.Length();
+            if (distance >= radius)
+            {
+                continue;
+            }
+
+            var direction = distance > 1e-12 ? offset.Scaled(1 / distance) : new ShipPosition(1, 0);
+            unit.Position = obstacle.Position + direction.Scaled(radius + 1e-8);
+            pushed = true;
         }
-        return nearest;
+
+        return pushed;
+    }
+
+    private static (ShipPosition Position, double Parameter)? FirstCircleIntersection(
+        ShipPosition start, ShipPosition target, StaticMeteor obstacle, double clearance)
+    {
+        var segment = target - start;
+        var lengthSquared = segment.X * segment.X + segment.Y * segment.Y;
+        if (lengthSquared <= 1e-20)
+        {
+            return null;
+        }
+
+        var radius = obstacle.Radius + clearance;
+        var relative = start - obstacle.Position;
+        var a = lengthSquared;
+        var b = 2 * (relative.X * segment.X + relative.Y * segment.Y);
+        var c = relative.X * relative.X + relative.Y * relative.Y - radius * radius;
+        if (c <= 0)
+        {
+            var distance = relative.Length();
+            var direction = distance > 1e-12 ? relative.Scaled(1 / distance) : new ShipPosition(1, 0);
+            return (obstacle.Position + direction.Scaled(radius + 1e-8), 0);
+        }
+
+        var discriminant = b * b - 4 * a * c;
+        if (discriminant < 0)
+        {
+            return null;
+        }
+
+        var t = (-b - Math.Sqrt(discriminant)) / (2 * a);
+        if (t < 0 || t > 1)
+        {
+            return null;
+        }
+
+        return (start + segment.Scaled(t), t);
     }
 
     private Unit Require(MoveKey key) =>

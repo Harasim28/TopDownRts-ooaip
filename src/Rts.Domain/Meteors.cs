@@ -10,9 +10,10 @@ public sealed class FlyingMeteor
 {
     private readonly HashSet<MoveKey> _hitShips = new();
     public FlyingMeteor(long id, ShipPosition position, double radius, ShipPosition velocity, double damage)
-    { Id = id; Position = position; Radius = radius; Velocity = velocity; Damage = damage; }
+    { Id = id; Position = position; InitialPosition = position; Radius = radius; Velocity = velocity; Damage = damage; }
     public long Id { get; }
     public ShipPosition Position { get; private set; }
+    internal ShipPosition InitialPosition { get; }
     public double Radius { get; }
     public ShipPosition Velocity { get; }
     public double Damage { get; }
@@ -140,7 +141,9 @@ public sealed class MeteorField
                 meteor.MarkHit(key);
             }
         }
-        _flying.RemoveAll(m => m.Position.X < -m.Radius || m.Position.X > _config.MapWidth + m.Radius || m.Position.Y < -m.Radius || m.Position.Y > _config.MapHeight + m.Radius);
+        var cleanupMargin = _config.MeteorMaxFlightRadius;
+        _flying.RemoveAll(m => m.Position.X < -cleanupMargin || m.Position.X > _config.MapWidth + cleanupMargin
+            || m.Position.Y < -cleanupMargin || m.Position.Y > _config.MapHeight + cleanupMargin);
         _untilSpawn -= seconds;
         var spawned = 0;
         while (_untilSpawn <= 0 && spawned < MovementConfig.MaximumMeteorSpawnsPerTick)
@@ -162,12 +165,20 @@ public sealed class MeteorField
     {
         var radius = Between(_config.MeteorMinFlightRadius, _config.MeteorMaxFlightRadius);
         var speed = Between(_config.MeteorMinSpeed, _config.MeteorMaxSpeed);
+        var edge = _random.NextDouble();
         var side = _random.Next(4);
-        ShipPosition position, direction;
-        if (side == 0) { position = new(-radius, _random.NextDouble() * _config.MapHeight); direction = new(1, 0); }
-        else if (side == 1) { position = new(_config.MapWidth + radius, _random.NextDouble() * _config.MapHeight); direction = new(-1, 0); }
-        else if (side == 2) { position = new(_random.NextDouble() * _config.MapWidth, -radius); direction = new(0, 1); }
-        else { position = new(_random.NextDouble() * _config.MapWidth, _config.MapHeight + radius); direction = new(0, -1); }
+        var margin = radius + 1;
+        var (position, inward) = side switch
+        {
+            0 => (new ShipPosition(-margin, edge * _config.MapHeight), new ShipPosition(1, 0)),
+            1 => (new ShipPosition(_config.MapWidth + margin, edge * _config.MapHeight), new ShipPosition(-1, 0)),
+            2 => (new ShipPosition(edge * _config.MapWidth, -margin), new ShipPosition(0, 1)),
+            _ => (new ShipPosition(edge * _config.MapWidth, _config.MapHeight + margin), new ShipPosition(0, -1))
+        };
+        var angle = (_random.NextDouble() - 0.5) * Math.PI;
+        var direction = new ShipPosition(
+            inward.X * Math.Cos(angle) - inward.Y * Math.Sin(angle),
+            inward.X * Math.Sin(angle) + inward.Y * Math.Cos(angle));
         // Base damage scales linearly with radius relative to the reference radius.
         // Опорный радиус — legacy meteorFlightRadius (валидация требует > 0); страховка на случай
         // конфигурации, собранной в обход валидатора, — делить на ноль нельзя.

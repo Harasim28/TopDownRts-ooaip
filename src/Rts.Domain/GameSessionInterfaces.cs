@@ -104,6 +104,10 @@ public interface IGameSession
     /// <summary>Команда-победитель (null при ничьей, пока не решено).</summary>
     Team? Winner { get; }
 
+    BalanceConfig FleetRules { get; }
+
+    Fleet? GetFleet(PlayerId player);
+
     /// <summary>Выставить состав флота игрока (капа закупа на игрока из BalanceConfig — ошибку отдаёт реестр).</summary>
     void SetFleet(PlayerId player, IReadOnlyList<ShipUnit> ships);
 

@@ -36,6 +36,18 @@ public class FleetRegistry : IFleetRegistry
             throw new ArgumentException("Идентификаторы кораблей во флоте должны быть уникальны", nameof(ships));
         }
 
+        if (ships.Count > _config.MaxShipsPerFleet)
+        {
+            throw new InvalidOperationException($"Флот содержит {ships.Count} кораблей; максимум {_config.MaxShipsPerFleet}");
+        }
+
+        var classCounts = ships.GroupBy(ship => ship.Class, StringComparer.Ordinal).ToArray();
+        var tooMany = classCounts.FirstOrDefault(group => group.Count() > _config.MaxShipsPerClass);
+        if (tooMany is not null)
+        {
+            throw new InvalidOperationException($"Кораблей класса {tooMany.Key}: {tooMany.Count()}; максимум {_config.MaxShipsPerClass}");
+        }
+
         var key = (match, player);
         var cost = ships.Sum(s => ProfileFor(s.Class).Cost);
         if (cost > _config.PurchaseCapPoints)

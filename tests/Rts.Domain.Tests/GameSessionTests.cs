@@ -17,6 +17,47 @@ public class GameSessionTests
 
     private static MovementConfig Cfg => MovementConfig.Default();
 
+    [Fact]
+    public void Частые_клики_и_большой_шаг_не_пересекают_метеорит()
+    {
+        var config = new MovementConfig { ShipClearanceRadius = 10 };
+        var meteor = new StaticMeteor(new ShipPosition(100, 0), 20, StaticMeteorType.Rocky);
+        var movement = new FleetMovementService(config);
+        var key = new MoveKey(new PlayerId("p"), new ShipId("s"));
+        movement.RegisterShip(key, "medium", new ShipPosition(0, 0));
+        var obstacle = new[] { meteor };
+
+        for (var i = 0; i < 20; i++)
+        {
+            movement.SetPath(key, [new Waypoint(new ShipPosition(200, i - 10))]);
+            movement.Tick(TimeSpan.FromSeconds(1), obstacle);
+            Assert.True(movement.PositionOf(key).DistanceTo(meteor.Position) >= 30 - 1e-8);
+        }
+
+        movement.SetPath(key, [new Waypoint(new ShipPosition(200, 0))]);
+        movement.Tick(TimeSpan.FromSeconds(10), obstacle);
+        Assert.True(movement.PositionOf(key).DistanceTo(meteor.Position) >= 30 - 1e-8);
+    }
+
+    [Fact]
+    public void Цель_внутри_метеорита_подрезается_и_корабль_изнутри_выталкивается()
+    {
+        var config = new MovementConfig { ShipClearanceRadius = 10 };
+        var meteor = new StaticMeteor(new ShipPosition(100, 0), 20, StaticMeteorType.Rocky);
+        var obstacle = new[] { meteor };
+        var movement = new FleetMovementService(config);
+        var key = new MoveKey(new PlayerId("p"), new ShipId("s"));
+        movement.RegisterShip(key, "medium", new ShipPosition(0, 0));
+        movement.SetPath(key, [new Waypoint(new ShipPosition(105, 0))]);
+        movement.Tick(TimeSpan.FromSeconds(10), obstacle);
+        Assert.True(movement.PositionOf(key).DistanceTo(meteor.Position) >= 30 - 1e-8);
+
+        var inside = new FleetMovementService(config);
+        inside.RegisterShip(key, "medium", new ShipPosition(105, 0));
+        inside.Tick(TimeSpan.FromSeconds(1), obstacle);
+        Assert.InRange(inside.PositionOf(key).DistanceTo(meteor.Position), 30 - 1e-7, 30 + 1e-7);
+    }
+
     [Theory]
     [InlineData(-1)]
     [InlineData(double.NaN)]
@@ -59,10 +100,10 @@ public class GameSessionTests
             MeteorMaxFlightRadius = 40,
             MeteorSpawnIntervalSeconds = 1,
         };
-        static (long Id, double Radius, double Speed, double DirectionX, double DirectionY)[] SpawnMany(MovementConfig rules)
+        static (long Id, double Radius, double Speed, double DirectionX, double DirectionY, double InitialX, double InitialY)[] SpawnMany(MovementConfig rules)
         {
             var field = new MeteorField(rules);
-            var seen = new Dictionary<long, (long Id, double Radius, double Speed, double DirectionX, double DirectionY)>();
+            var seen = new Dictionary<long, (long Id, double Radius, double Speed, double DirectionX, double DirectionY, double InitialX, double InitialY)>();
             var ships = new Dictionary<MoveKey, (ShipUnit Ship, ShipPosition Position)>();
             for (var i = 0; i < 100; i++)
             {
@@ -70,7 +111,7 @@ public class GameSessionTests
                 foreach (var meteor in field.FlyingMeteors)
                     seen.TryAdd(meteor.Id, (meteor.Id, meteor.Radius,
                         Math.Sqrt(meteor.Velocity.X * meteor.Velocity.X + meteor.Velocity.Y * meteor.Velocity.Y),
-                        meteor.Velocity.X, meteor.Velocity.Y));
+                        meteor.Velocity.X, meteor.Velocity.Y, meteor.InitialPosition.X, meteor.InitialPosition.Y));
             }
             return seen.Values.OrderBy(m => m.Id).ToArray();
         }
@@ -83,6 +124,41 @@ public class GameSessionTests
         Assert.Contains(first, m => m.DirectionX < 0);
         Assert.Contains(first, m => m.DirectionY > 0);
         Assert.Contains(first, m => m.DirectionY < 0);
+        Assert.Contains(first, m => Math.Abs(m.DirectionX) > 0.1 && Math.Abs(m.DirectionY) > 0.1);
+        Assert.Contains(first, m => Math.Abs(Math.Atan2(m.DirectionY, m.DirectionX) * 180 / Math.PI % 45) > 1);
+        var quadrants = first.Select(m => (m.DirectionX >= 0, m.DirectionY >= 0)).Distinct().Count();
+        Assert.Equal(4, quadrants);
+        foreach (var meteor in first)
+        {
+            ShipPosition inward;
+            if (meteor.InitialX < 0)
+            {
+                inward = new ShipPosition(1, 0);
+                Assert.InRange(meteor.InitialY, 0, config.MapHeight);
+                Assert.Equal(meteor.Radius + 1, -meteor.InitialX, 8);
+            }
+            else if (meteor.InitialX > config.MapWidth)
+            {
+                inward = new ShipPosition(-1, 0);
+                Assert.InRange(meteor.InitialY, 0, config.MapHeight);
+                Assert.Equal(meteor.Radius + 1, meteor.InitialX - config.MapWidth, 8);
+            }
+            else if (meteor.InitialY < 0)
+            {
+                inward = new ShipPosition(0, 1);
+                Assert.InRange(meteor.InitialX, 0, config.MapWidth);
+                Assert.Equal(meteor.Radius + 1, -meteor.InitialY, 8);
+            }
+            else
+            {
+                inward = new ShipPosition(0, -1);
+                Assert.InRange(meteor.InitialX, 0, config.MapWidth);
+                Assert.Equal(meteor.Radius + 1, meteor.InitialY - config.MapHeight, 8);
+            }
+            Assert.True(meteor.InitialX < 0 || meteor.InitialX > config.MapWidth
+                || meteor.InitialY < 0 || meteor.InitialY > config.MapHeight);
+            Assert.True(meteor.DirectionX * inward.X + meteor.DirectionY * inward.Y > 0);
+        }
         var radii = first.Select(m => m.Radius).ToArray();
         Assert.All(radii, radius => Assert.InRange(radius, config.MeteorMinFlightRadius, config.MeteorMaxFlightRadius));
         Assert.NotEqual(radii.Min(), radii.Max());
@@ -113,6 +189,8 @@ public class GameSessionTests
     public void Доли_сторон_спавна_летящих_метеоритов_близки_к_равным()
     {
         // Random.Next(4) должен давать все четыре стороны без перекоса — проверяем доли, а не факт наличия.
+        const int mapWidth = 1000;
+        const int mapHeight = 800;
         var field = new MeteorField(new MovementConfig
         {
             MeteorSeed = 7,
@@ -121,16 +199,19 @@ public class GameSessionTests
             MeteorSpawnIntervalSeconds = 1,
         });
         var sides = new[] { 0, 0, 0, 0 };
+        var directionBins = new bool[360];
         var empty = new Dictionary<MoveKey, (ShipUnit Ship, ShipPosition Position)>();
         for (var i = 0; i < 200; i++)
         {
             field.Tick(TimeSpan.FromSeconds(1), empty);
             foreach (var meteor in field.FlyingMeteors)
             {
-                if (meteor.Velocity.X > 0) sides[0]++;
-                else if (meteor.Velocity.X < 0) sides[1]++;
-                else if (meteor.Velocity.Y > 0) sides[2]++;
-                else sides[3]++;
+                var outward = new ShipPosition(mapWidth / 2.0, mapHeight / 2.0) - meteor.Position;
+                var side = Math.Abs(outward.X) > Math.Abs(outward.Y) ? (outward.X < 0 ? 0 : 1) : (outward.Y < 0 ? 2 : 3);
+                sides[side]++;
+                var degrees = (int)Math.Floor((Math.Atan2(meteor.Velocity.Y, meteor.Velocity.X) * 180 / Math.PI + 360) % 360);
+                directionBins[degrees] = true;
+                Assert.True(outward.Length() > 0);
             }
         }
 
@@ -138,6 +219,7 @@ public class GameSessionTests
         Assert.True(total >= 200, $"ожидалось >= 200 метеоритов, получено {total}");
         foreach (var count in sides)
             Assert.InRange(count / (double)total, 0.15, 0.35);
+        Assert.True(directionBins.Count(value => value) > 120, "направления должны покрывать круг, а не только несколько секторов");
     }
 
     [Fact]
@@ -235,7 +317,7 @@ public class GameSessionTests
         movement.RegisterShip(key, "medium", ShipPosition.Zero);
         movement.SetPath(key, [new Waypoint(new ShipPosition(100, 0))]);
         movement.Tick(TimeSpan.FromSeconds(2));
-        Assert.InRange(movement.PositionOf(key).X, 39.999, 40.001);
+        Assert.InRange(movement.PositionOf(key).X, 29.999, 30.001);
         Assert.False(movement.IsMoving(key));
     }
 
@@ -252,7 +334,7 @@ public class GameSessionTests
         Assert.Equal(ship.MaxHull - 7, ship.Hull);
         field.Tick(TimeSpan.FromSeconds(1), ships);
         Assert.Equal(ship.MaxHull - 7, ship.Hull);
-        for (var i = 0; i < 10; i++) field.Tick(TimeSpan.FromSeconds(1), new Dictionary<MoveKey, (ShipUnit, ShipPosition)>());
+        for (var i = 0; i < 100; i++) field.Tick(TimeSpan.FromSeconds(1), new Dictionary<MoveKey, (ShipUnit, ShipPosition)>());
         Assert.DoesNotContain(field.FlyingMeteors, meteor => meteor.Id == 1);
     }
 
