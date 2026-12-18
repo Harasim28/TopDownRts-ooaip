@@ -10,7 +10,7 @@ public class DamageFalloffTests
     private static readonly Team TeamA = new(0);
     private static readonly Team TeamB = new(1);
 
-    private static ShipUnit Ship(string id) => new(new ShipId(id), "light", 50, 20);
+    private static ShipUnit Ship(string id) => CanonicalShip(id, "light");
 
     /// <summary>Политика с картой позиций стрелок/цель (контракты P11 проверяются по дистанциям).</summary>
     private static DamageFalloffPolicy Policy(double from, double to) =>
@@ -166,7 +166,15 @@ public class DamageFalloffTests
 
     // ---- Волна 3.1: настройкой боя владеет точка сборки, а не сессия ----
 
-    private static ShipUnit Ship(string id, string shipClass) => new(new ShipId(id), shipClass, 50, 20);
+    private static ShipUnit Ship(string id, string shipClass) => CanonicalShip(id, shipClass);
+
+    private static ShipUnit CanonicalShip(string id, string shipClass)
+    {
+        var profile = TestBalance.Balance.ShipClasses.TryGetValue(shipClass, out var known)
+            ? known
+            : TestBalance.Balance.UnknownClassProfile;
+        return new ShipUnit(new ShipId(id), shipClass, profile.Hull, profile.Shield);
+    }
 
     /// <summary>Модификатор урона выстрела с фиксированным коэффициентом (эмуляция внешней политики).</summary>
     private sealed class FixedMultiplier : IShotDamageModifier
@@ -298,9 +306,9 @@ public class DamageFalloffTests
         TickSeconds(session, 11);
 
         // множители перемножаются: спад ×0.52 × уклонение scout ×0.7 = 0.364 → 10 × 0.364 = 3.64 → 4 в тик;
-        // щит 20 гасит 4 в тик, корпус цел (без уклонения было бы 5 в тик и корпус 45, как в тесте спада)
+        // Щит scout погасил часть начального залпа; дальнейший урон не пробил оставшийся щит.
         var target = session.GetState().Ships.First(s => s.Player == new PlayerId("p3"));
-        Assert.Equal(50, target.Hull);
+        Assert.Equal(20, target.Hull);
     }
 
     private static void TickSeconds(GameSessionService session, int ticks)

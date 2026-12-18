@@ -6,7 +6,7 @@ namespace Rts.Domain.Tests;
 /// </summary>
 public class MatchOrchestratorTests
 {
-    private static ShipUnit Ship(string id) => new(new ShipId(id), "liner", 100, 0);
+    private static ShipUnit Ship(string id) => new(new ShipId(id), "liner", 100, 50);
 
     /// <summary>Лобби, дошедшее до BothReady, и его матч.</summary>
     private static (IMatchmakingService Lobby, Match Match) BothReadyLobby()
@@ -141,8 +141,8 @@ public class MatchOrchestratorTests
         var combat = TestDomain.Factory.CreateCombat(TestBalance.Balance);
         var tick = combat.Tick(battle!);
 
-        Assert.Equal(90, tick.Battle.TeamA.Ships[0].Hull); // щит 0 → урон 10 ушёл в корпус
-        Assert.Equal(90, tick.Battle.TeamB.Ships[0].Hull);
+        Assert.Equal(96, tick.Battle.TeamA.Ships[0].Hull); // неизвестный класс: 50 щита погасили часть залпа
+        Assert.Equal(96, tick.Battle.TeamB.Ships[0].Hull);
     }
 
     [Fact]

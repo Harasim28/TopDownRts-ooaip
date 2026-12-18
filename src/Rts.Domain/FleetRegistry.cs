@@ -36,6 +36,17 @@ public class FleetRegistry : IFleetRegistry
             throw new ArgumentException("Идентификаторы кораблей во флоте должны быть уникальны", nameof(ships));
         }
 
+        foreach (var ship in ships)
+        {
+            var profile = ProfileFor(ship.Class);
+            if (ship.MaxHull != profile.Hull || ship.MaxShield != profile.Shield)
+            {
+                throw new ArgumentException(
+                    $"Корабль класса {ship.Class} должен иметь корпус {profile.Hull} и щит {profile.Shield}",
+                    nameof(ships));
+            }
+        }
+
         if (ships.Count > _config.MaxShipsPerFleet)
         {
             throw new InvalidOperationException($"Флот содержит {ships.Count} кораблей; максимум {_config.MaxShipsPerFleet}");

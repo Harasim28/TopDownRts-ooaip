@@ -221,6 +221,28 @@ public class ShipTests
     }
 
     [Fact]
+    public void Несоответствие_профилю_отклоняется_без_изменения_флота_и_подтверждения()
+    {
+        var fleets = TestDomain.Factory.CreateFleetRegistry(Balance);
+        var matchId = new MatchId("canonical-profile");
+        var player = new PlayerId("a");
+        var canonicalScout = Ship("scout", "scout");
+        fleets.SetFleet(matchId, player, [canonicalScout]);
+        fleets.ConfirmFleet(matchId, player);
+
+        var overpoweredScout = new ShipUnit(new ShipId("overpowered"), "scout",
+            canonicalScout.MaxHull + 1, canonicalScout.MaxShield + 1);
+        var emptyMatch = new MatchId("invalid-initial-profile");
+        Assert.Throws<ArgumentException>(() => fleets.SetFleet(emptyMatch, player, [overpoweredScout]));
+        Assert.Null(fleets.TryGetFleet(emptyMatch, player));
+
+        Assert.Throws<ArgumentException>(() => fleets.SetFleet(matchId, player, [overpoweredScout]));
+        var retained = Assert.Single(fleets.TryGetFleet(matchId, player)!.Ships);
+        Assert.Equal(canonicalScout, retained);
+        Assert.True(fleets.IsConfirmed(matchId, player));
+    }
+
+    [Fact]
     public void Изменение_исходного_списка_после_SetFleet_не_меняет_флот()
     {
         var config = Balance with { PurchaseCapPoints = 20, LightShipPrice = 5, ShipClasses = Balance.ShipClasses.ToDictionary(pair => pair.Key, pair => pair.Key == "light" ? pair.Value with { Cost = 5 } : pair.Value, StringComparer.Ordinal) };

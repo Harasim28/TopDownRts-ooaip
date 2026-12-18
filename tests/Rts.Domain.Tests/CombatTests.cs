@@ -5,6 +5,10 @@ public class CombatTests
     private static ShipUnit Ship(string id, int hull, int shield) =>
         new(new ShipId(id), "linac", hull, shield);
 
+    private static ShipUnit CanonicalShip(string id) =>
+        new(new ShipId(id), "linac", TestBalance.Balance.UnknownClassProfile.Hull,
+            TestBalance.Balance.UnknownClassProfile.Shield);
+
     private static Fleet Fleet(string player, Team team, params ShipUnit[] ships) =>
         new(new PlayerId(player), team, ships);
 
@@ -13,7 +17,7 @@ public class CombatTests
     {
         var fleets = TestDomain.Factory.CreateFleetRegistry();
         var matchId = new MatchId("m1");
-        var ships = new ShipUnit[] { Ship("s1", 100, 50) };
+        var ships = new ShipUnit[] { CanonicalShip("s1") };
 
         fleets.SetFleet(matchId, new PlayerId("a"), ships);
         Assert.False(fleets.IsConfirmed(matchId, new PlayerId("a")));
@@ -42,12 +46,12 @@ public class CombatTests
         var registry = TestDomain.Factory.CreateFleetRegistry();
         var match = new MatchId("m1");
         var player = new PlayerId("a");
-        var ship = Ship("s1", 100, 0);
+        var ship = CanonicalShip("s1");
         registry.SetFleet(match, player, [ship]);
         registry.ConfirmFleet(match, player);
 
         Assert.Throws<ArgumentException>(() => registry.SetFleet(match, player, []));
-        Assert.Throws<ArgumentException>(() => registry.SetFleet(match, player, [Ship("dup", 100, 0), Ship("dup", 100, 0)]));
+        Assert.Throws<ArgumentException>(() => registry.SetFleet(match, player, [CanonicalShip("dup"), CanonicalShip("dup")]));
         Assert.True(registry.IsConfirmed(match, player));
         Assert.Equal("s1", Assert.Single(registry.TryGetFleet(match, player)!.Ships).Id.Value);
     }
