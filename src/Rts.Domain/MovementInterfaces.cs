@@ -80,19 +80,31 @@ public record MovementConfig
     public const double DefaultMeteorRadius = 35;
     public const double DefaultMeteorDamage = 10;
     public const double DefaultMeteorSpeed = 120;
+    public const double DefaultMeteorFlightRadius = 20;
+    public const double MinimumMeteorFlightSpeed = 0.01;
+    public const double MaximumMeteorFlightSpeed = 10_000;
+    public const double DefaultMeteorMinSpeed = 80;
+    public const double DefaultMeteorMaxSpeed = 160;
+    public const double MinimumMeteorFlightRadius = 0.01;
+    public const double MaximumMeteorFlightRadius = 10_000;
+    public const double DefaultMeteorMinFlightRadius = 10;
+    public const double DefaultMeteorMaxFlightRadius = 30;
     public const double DefaultMeteorSpawnIntervalSeconds = 15;
     public const double MinimumMeteorSpawnIntervalSeconds = 0.05;
     public const int MaximumMeteorStaticCount = 500;
     public const int MaximumMeteorSpawnsPerTick = 1000;
-    public const double DefaultMeteorFlightRadius = 20;
 
     public int MeteorSeed { get; init; } = DefaultMeteorSeed;
     public int MeteorStaticCount { get; init; } = DefaultMeteorStaticCount;
     public double MeteorRadius { get; init; } = DefaultMeteorRadius;
     public double MeteorDamage { get; init; } = DefaultMeteorDamage;
     public double MeteorSpeed { get; init; } = DefaultMeteorSpeed;
+    public double MeteorMinSpeed { get; init; } = DefaultMeteorMinSpeed;
+    public double MeteorMaxSpeed { get; init; } = DefaultMeteorMaxSpeed;
     public double MeteorSpawnIntervalSeconds { get; init; } = DefaultMeteorSpawnIntervalSeconds;
     public double MeteorFlightRadius { get; init; } = DefaultMeteorFlightRadius;
+    public double MeteorMinFlightRadius { get; init; } = DefaultMeteorMinFlightRadius;
+    public double MeteorMaxFlightRadius { get; init; } = DefaultMeteorMaxFlightRadius;
 
     public double MapWidth { get; init; } = DefaultMapWidth;   // дефолт, не подтверждено
     public double MapHeight { get; init; } = DefaultMapHeight; // дефолт, не подтверждено

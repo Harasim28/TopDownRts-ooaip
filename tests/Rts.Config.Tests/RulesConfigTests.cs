@@ -176,6 +176,27 @@ public class RulesConfigTests
         Assert.Contains(path, exception.Message);
     }
 
+    [Theory]
+    [InlineData("""{ "movement": { "meteorMinSpeed": 200, "meteorMaxSpeed": 100 } }""", "movement.meteorMaxSpeed")]
+    [InlineData("""{ "movement": { "meteorMinFlightRadius": 30, "meteorMaxFlightRadius": 10 } }""", "movement.meteorMaxFlightRadius")]
+    [InlineData("""{ "movement": { "meteorDamage": 0 } }""", "movement.meteorDamage")]
+    [InlineData("""{ "movement": { "meteorFlightRadius": 0 } }""", "movement.meteorFlightRadius")]
+    public void Максимум_диапазона_метеорита_меньше_минимума_отклоняется(string json, string path)
+    {
+        var exception = Assert.Throws<RulesConfigException>(() => RulesConfig.Parse(json));
+        Assert.Contains(path, exception.Message);
+    }
+
+    [Fact]
+    public void Старые_поля_скорости_и_радиуса_остаются_рабочими_как_значения_диапазона()
+    {
+        var config = RulesConfig.Parse("""{ "movement": { "meteorSpeed": 99, "meteorFlightRadius": 17 } }""").Movement;
+        Assert.Equal(99, config.MeteorMinSpeed);
+        Assert.Equal(99, config.MeteorMaxSpeed);
+        Assert.Equal(17, config.MeteorMinFlightRadius);
+        Assert.Equal(17, config.MeteorMaxFlightRadius);
+    }
+
     [Fact]
     public void Число_1e400_в_mapWidth_отклоняется_с_путём()
     {

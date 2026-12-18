@@ -44,6 +44,161 @@ public class GameSessionTests
     }
 
     [Fact]
+    public void Летающие_метеориты_появляются_со_всех_сторон_и_диапазоны_воспроизводимы()
+    {
+        var config = new MovementConfig
+        {
+            MeteorSeed = 71,
+            MapWidth = 1000,
+            MapHeight = 800,
+            MeteorSpeed = 120,
+            MeteorFlightRadius = 20,
+            MeteorMinSpeed = 50,
+            MeteorMaxSpeed = 500,
+            MeteorMinFlightRadius = 5,
+            MeteorMaxFlightRadius = 40,
+            MeteorSpawnIntervalSeconds = 1,
+        };
+        static (long Id, double Radius, double Speed, double DirectionX, double DirectionY)[] SpawnMany(MovementConfig rules)
+        {
+            var field = new MeteorField(rules);
+            var seen = new Dictionary<long, (long Id, double Radius, double Speed, double DirectionX, double DirectionY)>();
+            var ships = new Dictionary<MoveKey, (ShipUnit Ship, ShipPosition Position)>();
+            for (var i = 0; i < 100; i++)
+            {
+                field.Tick(TimeSpan.FromSeconds(1), ships);
+                foreach (var meteor in field.FlyingMeteors)
+                    seen.TryAdd(meteor.Id, (meteor.Id, meteor.Radius,
+                        Math.Sqrt(meteor.Velocity.X * meteor.Velocity.X + meteor.Velocity.Y * meteor.Velocity.Y),
+                        meteor.Velocity.X, meteor.Velocity.Y));
+            }
+            return seen.Values.OrderBy(m => m.Id).ToArray();
+        }
+
+        var first = SpawnMany(config);
+        var second = SpawnMany(config);
+        Assert.Equal(first, second);
+        Assert.True(first.Length >= 100);
+        Assert.Contains(first, m => m.DirectionX > 0);
+        Assert.Contains(first, m => m.DirectionX < 0);
+        Assert.Contains(first, m => m.DirectionY > 0);
+        Assert.Contains(first, m => m.DirectionY < 0);
+        var radii = first.Select(m => m.Radius).ToArray();
+        Assert.All(radii, radius => Assert.InRange(radius, config.MeteorMinFlightRadius, config.MeteorMaxFlightRadius));
+        Assert.NotEqual(radii.Min(), radii.Max());
+        var speeds = first.Select(m => m.Speed).ToArray();
+        Assert.All(speeds, speed => Assert.InRange(speed, config.MeteorMinSpeed, config.MeteorMaxSpeed));
+        Assert.NotEqual(speeds.Min(), speeds.Max());
+    }
+
+    [Fact]
+    public void Крупный_летящий_метеорит_наносит_больше_урона()
+    {
+        var config = new MovementConfig { MapWidth = 100, MapHeight = 100, MeteorStaticCount = 0, MeteorFlightRadius = 10 };
+        static int HullAfterHit(MovementConfig rules, double radius)
+        {
+            var field = new MeteorField(rules);
+            var ship = new ShipUnit(new ShipId($"radius-{radius}"), "medium", 100, 0);
+            var key = new MoveKey(new PlayerId("p1"), ship.Id);
+            field.AddFlying(new FlyingMeteor(1, new ShipPosition(10, 50), radius,
+                new ShipPosition(0, 0), rules.MeteorDamage * radius / rules.MeteorFlightRadius));
+            field.Tick(TimeSpan.FromSeconds(0.1), new Dictionary<MoveKey, (ShipUnit, ShipPosition)> { [key] = (ship, new ShipPosition(10, 50)) });
+            return ship.Hull;
+        }
+
+        Assert.True(HullAfterHit(config, 20) < HullAfterHit(config, 5));
+    }
+
+    [Fact]
+    public void Доли_сторон_спавна_летящих_метеоритов_близки_к_равным()
+    {
+        // Random.Next(4) должен давать все четыре стороны без перекоса — проверяем доли, а не факт наличия.
+        var field = new MeteorField(new MovementConfig
+        {
+            MeteorSeed = 7,
+            MapWidth = 1000,
+            MapHeight = 800,
+            MeteorSpawnIntervalSeconds = 1,
+        });
+        var sides = new[] { 0, 0, 0, 0 };
+        var empty = new Dictionary<MoveKey, (ShipUnit Ship, ShipPosition Position)>();
+        for (var i = 0; i < 200; i++)
+        {
+            field.Tick(TimeSpan.FromSeconds(1), empty);
+            foreach (var meteor in field.FlyingMeteors)
+            {
+                if (meteor.Velocity.X > 0) sides[0]++;
+                else if (meteor.Velocity.X < 0) sides[1]++;
+                else if (meteor.Velocity.Y > 0) sides[2]++;
+                else sides[3]++;
+            }
+        }
+
+        var total = sides.Sum();
+        Assert.True(total >= 200, $"ожидалось >= 200 метеоритов, получено {total}");
+        foreach (var count in sides)
+            Assert.InRange(count / (double)total, 0.15, 0.35);
+    }
+
+    [Fact]
+    public void Равные_границы_диапазона_дают_постоянные_скорость_и_радиус()
+    {
+        var field = new MeteorField(new MovementConfig
+        {
+            MeteorSeed = 3,
+            MapWidth = 500,
+            MapHeight = 500,
+            MeteorSpawnIntervalSeconds = 1,
+            MeteorMinSpeed = 111,
+            MeteorMaxSpeed = 111,
+            MeteorMinFlightRadius = 13,
+            MeteorMaxFlightRadius = 13,
+        });
+        var empty = new Dictionary<MoveKey, (ShipUnit Ship, ShipPosition Position)>();
+        for (var i = 0; i < 20; i++) field.Tick(TimeSpan.FromSeconds(1), empty);
+
+        Assert.NotEmpty(field.FlyingMeteors);
+        Assert.All(field.FlyingMeteors, m => Assert.Equal(13, m.Radius, 6));
+        foreach (var meteor in field.FlyingMeteors)
+        {
+            var speed = Math.Sqrt(meteor.Velocity.X * meteor.Velocity.X + meteor.Velocity.Y * meteor.Velocity.Y);
+            Assert.Equal(111, speed, 6);
+        }
+    }
+
+    [Fact]
+    public void Урон_фактического_спавна_растёт_с_радиусом_и_всегда_положителен()
+    {
+        // Урон берём из состояния (то, что реально рассчитал Spawn), а не пересчитываем формулу в тесте.
+        var field = new MeteorField(new MovementConfig
+        {
+            MeteorSeed = 11,
+            MapWidth = 800,
+            MapHeight = 800,
+            MeteorSpawnIntervalSeconds = 1,
+            MeteorMinFlightRadius = 5,
+            MeteorMaxFlightRadius = 40,
+            MeteorDamage = 10,
+        });
+        var empty = new Dictionary<MoveKey, (ShipUnit Ship, ShipPosition Position)>();
+        var seen = new Dictionary<long, FlyingMeteor>();
+        for (var i = 0; i < 60; i++)
+        {
+            field.Tick(TimeSpan.FromSeconds(1), empty);
+            foreach (var meteor in field.FlyingMeteors) seen.TryAdd(meteor.Id, meteor);
+        }
+
+        var meteors = seen.Values.ToArray();
+        Assert.True(meteors.Length >= 10);
+        Assert.All(meteors, m => Assert.True(m.Damage > 0, $"урон {m.Damage} не положителен"));
+
+        var smallest = meteors.MinBy(m => m.Radius)!;
+        var largest = meteors.MaxBy(m => m.Radius)!;
+        Assert.True(largest.Damage > smallest.Damage,
+            $"крупный ({largest.Radius}) урон {largest.Damage} не больше мелкого ({smallest.Radius}) {smallest.Damage}");
+    }
+
+    [Fact]
     public void Метеоритное_поле_ограничивает_малый_интервал_и_спавн_за_тик()
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => new MeteorField(new MovementConfig { MeteorSpawnIntervalSeconds = 1e-20 }));
@@ -87,7 +242,7 @@ public class GameSessionTests
     [Fact]
     public void Пролетающий_метеорит_наносит_урон_один_раз_и_удаляется_за_краем()
     {
-        var config = new MovementConfig { MapWidth = 100, MapHeight = 100, MeteorStaticCount = 0, MeteorSpeed = 20, MeteorSpawnIntervalSeconds = 1, MeteorFlightRadius = 1 };
+        var config = new MovementConfig { MapWidth = 100, MapHeight = 100, MeteorStaticCount = 0, MeteorSpeed = 20, MeteorMinSpeed = 20, MeteorMaxSpeed = 20, MeteorSpawnIntervalSeconds = 1, MeteorFlightRadius = 1, MeteorMinFlightRadius = 1, MeteorMaxFlightRadius = 1 };
         var field = new MeteorField(config);
         var ship = Ship("meteor-damage", "medium");
         var key = new MoveKey(P1, ship.Id);

@@ -173,10 +173,10 @@ public sealed record RulesConfig
             MeteorSeed = dto.MeteorSeed ?? MovementConfig.DefaultMeteorSeed,
             MeteorStaticCount = MeteorCount(dto.MeteorStaticCount),
             MeteorRadius = Move(dto.MeteorRadius, MovementConfig.DefaultMeteorRadius, "movement.meteorRadius", DomainRules.MovementPositive),
-            MeteorDamage = Move(dto.MeteorDamage, MovementConfig.DefaultMeteorDamage, "movement.meteorDamage", DomainRules.MovementNonNegative),
+            MeteorDamage = Move(dto.MeteorDamage, MovementConfig.DefaultMeteorDamage, "movement.meteorDamage", DomainRules.MovementPositive),
             MeteorSpeed = Move(dto.MeteorSpeed, MovementConfig.DefaultMeteorSpeed, "movement.meteorSpeed", DomainRules.MovementPositive),
             MeteorSpawnIntervalSeconds = MeteorSpawnInterval(dto.MeteorSpawnIntervalSeconds),
-            MeteorFlightRadius = Move(dto.MeteorFlightRadius, MovementConfig.DefaultMeteorFlightRadius, "movement.meteorFlightRadius", DomainRules.MovementNonNegative),
+            MeteorFlightRadius = Move(dto.MeteorFlightRadius, MovementConfig.DefaultMeteorFlightRadius, "movement.meteorFlightRadius", DomainRules.MovementPositive),
             AfterburnerSpeedMultiplier = Move(
                 dto.AfterburnerSpeedMultiplier,
                 MovementConfig.DefaultAfterburnerSpeedMultiplier,
@@ -186,7 +186,25 @@ public sealed record RulesConfig
             ClassSpeedMultipliers = BuildClassSpeedMultipliers(dto.ClassSpeedMultipliers),
         };
 
-        return config;
+        // Legacy JSON with only the old value stays fixed; new rules get a useful default range.
+        var (meteorMinSpeed, meteorMaxSpeed) = MeteorRange(
+            dto.MeteorMinSpeed, dto.MeteorMaxSpeed, dto.MeteorSpeed is null ? null : config.MeteorSpeed,
+            MovementConfig.DefaultMeteorMinSpeed, MovementConfig.DefaultMeteorMaxSpeed,
+            MovementConfig.MinimumMeteorFlightSpeed, MovementConfig.MaximumMeteorFlightSpeed,
+            "movement.meteorMinSpeed", "movement.meteorMaxSpeed");
+        var (meteorMinRadius, meteorMaxRadius) = MeteorRange(
+            dto.MeteorMinFlightRadius, dto.MeteorMaxFlightRadius,
+            dto.MeteorFlightRadius is null || config.MeteorFlightRadius <= 0 ? null : config.MeteorFlightRadius,
+            MovementConfig.DefaultMeteorMinFlightRadius, MovementConfig.DefaultMeteorMaxFlightRadius,
+            MovementConfig.MinimumMeteorFlightRadius, MovementConfig.MaximumMeteorFlightRadius,
+            "movement.meteorMinFlightRadius", "movement.meteorMaxFlightRadius");
+        return config with
+        {
+            MeteorMinSpeed = meteorMinSpeed,
+            MeteorMaxSpeed = meteorMaxSpeed,
+            MeteorMinFlightRadius = meteorMinRadius,
+            MeteorMaxFlightRadius = meteorMaxRadius,
+        };
     }
 
     private static int MeteorCount(int? value)
@@ -195,6 +213,20 @@ public sealed record RulesConfig
         if (result < 0 || result > MovementConfig.MaximumMeteorStaticCount)
             throw new RulesConfigException("movement.meteorStaticCount", $"значение должно быть от 0 до {MovementConfig.MaximumMeteorStaticCount}");
         return result;
+    }
+
+    private static (double Min, double Max) MeteorRange(
+        double? minValue, double? maxValue, double? legacyValue,
+        double defaultMin, double defaultMax, double minimumAllowed, double maximumAllowed,
+        string minPath, string maxPath)
+    {
+        var min = minValue ?? legacyValue ?? defaultMin;
+        var max = maxValue ?? legacyValue ?? defaultMax;
+        if (!double.IsFinite(min) || min < minimumAllowed || min > maximumAllowed)
+            throw new RulesConfigException(minPath, $"значение должно быть в диапазоне {minimumAllowed}..{maximumAllowed}");
+        if (!double.IsFinite(max) || max < min || max > maximumAllowed)
+            throw new RulesConfigException(maxPath, $"значение должно быть не меньше {min} и не больше {maximumAllowed}");
+        return (min, max);
     }
 
     private static double MeteorSpawnInterval(double? value)
@@ -407,8 +439,12 @@ public sealed record RulesConfig
         public double? MeteorRadius { get; set; }
         public double? MeteorDamage { get; set; }
         public double? MeteorSpeed { get; set; }
+        public double? MeteorMinSpeed { get; set; }
+        public double? MeteorMaxSpeed { get; set; }
         public double? MeteorSpawnIntervalSeconds { get; set; }
         public double? MeteorFlightRadius { get; set; }
+        public double? MeteorMinFlightRadius { get; set; }
+        public double? MeteorMaxFlightRadius { get; set; }
     }
 
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]

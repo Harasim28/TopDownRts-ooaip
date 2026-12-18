@@ -27,7 +27,7 @@ public sealed record MeteorState(long Id, ShipPosition Position, double Radius);
 public sealed class MeteorField
 {
     private readonly MovementConfig _config;
-    private readonly Random _random;
+    private Random _random;
     private List<StaticMeteor> _static;
     private readonly List<FlyingMeteor> _flying = new();
     private double _untilSpawn;
@@ -55,8 +55,11 @@ public sealed class MeteorField
     public IReadOnlyList<FlyingMeteor> FlyingMeteors => _flying;
     public void AddFlying(FlyingMeteor meteor) => _flying.Add(meteor);
 
-    public void RegenerateStaticMeteors(IEnumerable<ShipPosition> startPositions) =>
-        _static = Generate(_config, startPositions, new Random(_config.MeteorSeed));
+    public void RegenerateStaticMeteors(IEnumerable<ShipPosition> startPositions)
+    {
+        _random = new Random(_config.MeteorSeed);
+        _static = Generate(_config, startPositions, _random);
+    }
 
     private static void Validate(MovementConfig config)
     {
@@ -65,6 +68,12 @@ public sealed class MeteorField
         RequirePositive(config.MeteorRadius, nameof(config.MeteorRadius));
         RequireNonNegative(config.MeteorDamage, nameof(config.MeteorDamage));
         RequirePositive(config.MeteorSpeed, nameof(config.MeteorSpeed));
+        RequireRange(config.MeteorMinSpeed, config.MeteorMaxSpeed,
+            MovementConfig.MinimumMeteorFlightSpeed, MovementConfig.MaximumMeteorFlightSpeed,
+            nameof(config.MeteorMinSpeed), nameof(config.MeteorMaxSpeed));
+        RequireRange(config.MeteorMinFlightRadius, config.MeteorMaxFlightRadius,
+            MovementConfig.MinimumMeteorFlightRadius, MovementConfig.MaximumMeteorFlightRadius,
+            nameof(config.MeteorMinFlightRadius), nameof(config.MeteorMaxFlightRadius));
         if (!double.IsFinite(config.MeteorSpawnIntervalSeconds) || config.MeteorSpawnIntervalSeconds < MovementConfig.MinimumMeteorSpawnIntervalSeconds) throw new ArgumentOutOfRangeException(nameof(config.MeteorSpawnIntervalSeconds));
         RequireNonNegative(config.MeteorFlightRadius, nameof(config.MeteorFlightRadius));
     }
@@ -77,6 +86,12 @@ public sealed class MeteorField
     private static void RequireNonNegative(double value, string name)
     {
         if (!double.IsFinite(value) || value < 0) throw new ArgumentOutOfRangeException(name);
+    }
+
+    private static void RequireRange(double min, double max, double lowerBound, double upperBound, string minName, string maxName)
+    {
+        if (!double.IsFinite(min) || min < lowerBound || min > upperBound) throw new ArgumentOutOfRangeException(minName);
+        if (!double.IsFinite(max) || max < min || max > upperBound) throw new ArgumentOutOfRangeException(maxName);
     }
 
     public static IReadOnlyList<StaticMeteor> Generate(MovementConfig config, IEnumerable<ShipPosition> startPositions)
@@ -145,14 +160,27 @@ public sealed class MeteorField
 
     private void Spawn()
     {
+        var radius = Between(_config.MeteorMinFlightRadius, _config.MeteorMaxFlightRadius);
+        var speed = Between(_config.MeteorMinSpeed, _config.MeteorMaxSpeed);
         var side = _random.Next(4);
-        ShipPosition position, velocity;
-        if (side == 0) { position = new(-_config.MeteorFlightRadius, _random.NextDouble() * _config.MapHeight); velocity = new(1, 0); }
-        else if (side == 1) { position = new(_config.MapWidth + _config.MeteorFlightRadius, _random.NextDouble() * _config.MapHeight); velocity = new(-1, 0); }
-        else if (side == 2) { position = new(_random.NextDouble() * _config.MapWidth, -_config.MeteorFlightRadius); velocity = new(0, 1); }
-        else { position = new(_random.NextDouble() * _config.MapWidth, _config.MapHeight + _config.MeteorFlightRadius); velocity = new(0, -1); }
-        _flying.Add(new FlyingMeteor(++_nextId, position, _config.MeteorFlightRadius, velocity.Scaled(_config.MeteorSpeed), _config.MeteorDamage));
+        ShipPosition position, direction;
+        if (side == 0) { position = new(-radius, _random.NextDouble() * _config.MapHeight); direction = new(1, 0); }
+        else if (side == 1) { position = new(_config.MapWidth + radius, _random.NextDouble() * _config.MapHeight); direction = new(-1, 0); }
+        else if (side == 2) { position = new(_random.NextDouble() * _config.MapWidth, -radius); direction = new(0, 1); }
+        else { position = new(_random.NextDouble() * _config.MapWidth, _config.MapHeight + radius); direction = new(0, -1); }
+        // Base damage scales linearly with radius relative to the reference radius.
+        // Опорный радиус — legacy meteorFlightRadius (валидация требует > 0); страховка на случай
+        // конфигурации, собранной в обход валидатора, — делить на ноль нельзя.
+        var referenceRadius = _config.MeteorFlightRadius > 0
+            ? _config.MeteorFlightRadius
+            : Math.Max(_config.MeteorMinFlightRadius, _config.MeteorMaxFlightRadius);
+        var damage = referenceRadius > 0
+            ? _config.MeteorDamage * (radius / referenceRadius)
+            : _config.MeteorDamage;
+        _flying.Add(new FlyingMeteor(++_nextId, position, radius, direction.Scaled(speed), damage));
     }
+
+    private double Between(double min, double max) => min + _random.NextDouble() * (max - min);
 
     private static double DistanceToSegment(ShipPosition point, ShipPosition start, ShipPosition end)
     {

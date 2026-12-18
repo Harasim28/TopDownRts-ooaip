@@ -36,8 +36,12 @@
     "meteorRadius": 35,
     "meteorDamage": 10,
     "meteorSpeed": 120,
+    "meteorMinSpeed": 80,
+    "meteorMaxSpeed": 160,
     "meteorSpawnIntervalSeconds": 15,
-    "meteorFlightRadius": 20
+    "meteorFlightRadius": 20,
+    "meteorMinFlightRadius": 10,
+    "meteorMaxFlightRadius": 30
   },
   "rating": {
     "startRating": 0,
