@@ -170,6 +170,13 @@ public sealed record RulesConfig
             AfterburnerFuelPerSecond = Move(dto.AfterburnerFuelPerSecond, MovementConfig.DefaultAfterburnerFuelPerSecond, "movement.afterburnerFuelPerSecond", DomainRules.MovementPositive),
             FuelCapacity = Move(dto.FuelCapacity, MovementConfig.DefaultFuelCapacity, "movement.fuelCapacity", DomainRules.MovementPositive),
             FuelRegenPerSecond = Move(dto.FuelRegenPerSecond, MovementConfig.DefaultFuelRegenPerSecond, "movement.fuelRegenPerSecond", DomainRules.MovementNonNegative),
+            MeteorSeed = dto.MeteorSeed ?? MovementConfig.DefaultMeteorSeed,
+            MeteorStaticCount = MeteorCount(dto.MeteorStaticCount),
+            MeteorRadius = Move(dto.MeteorRadius, MovementConfig.DefaultMeteorRadius, "movement.meteorRadius", DomainRules.MovementPositive),
+            MeteorDamage = Move(dto.MeteorDamage, MovementConfig.DefaultMeteorDamage, "movement.meteorDamage", DomainRules.MovementNonNegative),
+            MeteorSpeed = Move(dto.MeteorSpeed, MovementConfig.DefaultMeteorSpeed, "movement.meteorSpeed", DomainRules.MovementPositive),
+            MeteorSpawnIntervalSeconds = MeteorSpawnInterval(dto.MeteorSpawnIntervalSeconds),
+            MeteorFlightRadius = Move(dto.MeteorFlightRadius, MovementConfig.DefaultMeteorFlightRadius, "movement.meteorFlightRadius", DomainRules.MovementNonNegative),
             AfterburnerSpeedMultiplier = Move(
                 dto.AfterburnerSpeedMultiplier,
                 MovementConfig.DefaultAfterburnerSpeedMultiplier,
@@ -180,6 +187,29 @@ public sealed record RulesConfig
         };
 
         return config;
+    }
+
+    private static int MeteorCount(int? value)
+    {
+        var result = value ?? MovementConfig.DefaultMeteorStaticCount;
+        if (result < 0 || result > MovementConfig.MaximumMeteorStaticCount)
+            throw new RulesConfigException("movement.meteorStaticCount", $"значение должно быть от 0 до {MovementConfig.MaximumMeteorStaticCount}");
+        return result;
+    }
+
+    private static double MeteorSpawnInterval(double? value)
+    {
+        var result = value ?? MovementConfig.DefaultMeteorSpawnIntervalSeconds;
+        if (!double.IsFinite(result) || result < MovementConfig.MinimumMeteorSpawnIntervalSeconds)
+            throw new RulesConfigException("movement.meteorSpawnIntervalSeconds", $"значение должно быть не меньше {MovementConfig.MinimumMeteorSpawnIntervalSeconds} с");
+        return result;
+    }
+
+    private static int NonNegative(int? value, int fallback, string path)
+    {
+        var result = value ?? fallback;
+        if (result < 0) throw new RulesConfigException(path, "значение должно быть неотрицательным");
+        return result;
     }
 
     /// <summary>Доменное правило движения: исключение правила → RulesConfigException с путём поля.</summary>
@@ -372,6 +402,13 @@ public sealed record RulesConfig
         public double? AfterburnerFuelPerSecond { get; set; }
         public double? FuelCapacity { get; set; }
         public double? FuelRegenPerSecond { get; set; }
+        public int? MeteorSeed { get; set; }
+        public int? MeteorStaticCount { get; set; }
+        public double? MeteorRadius { get; set; }
+        public double? MeteorDamage { get; set; }
+        public double? MeteorSpeed { get; set; }
+        public double? MeteorSpawnIntervalSeconds { get; set; }
+        public double? MeteorFlightRadius { get; set; }
     }
 
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]

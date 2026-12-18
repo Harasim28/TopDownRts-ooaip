@@ -30,7 +30,14 @@
     "afterburnerSpeedMultiplier": 2.0,
     "afterburnerFuelPerSecond": 10,
     "fuelCapacity": 100,
-    "fuelRegenPerSecond": 2
+    "fuelRegenPerSecond": 2,
+    "meteorSeed": 1,
+    "meteorStaticCount": 12,
+    "meteorRadius": 35,
+    "meteorDamage": 10,
+    "meteorSpeed": 120,
+    "meteorSpawnIntervalSeconds": 15,
+    "meteorFlightRadius": 20
   },
   "rating": {
     "startRating": 0,

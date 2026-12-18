@@ -75,6 +75,25 @@ public record MovementConfig
     /// <summary>Регенерация топлива, ед/сек, в обычном ходу (в форсаже — нет). Дефолт (2), не подтверждено.</summary>
     public const double DefaultFuelRegenPerSecond = 2;
 
+    public const int DefaultMeteorSeed = 1;
+    public const int DefaultMeteorStaticCount = 12;
+    public const double DefaultMeteorRadius = 35;
+    public const double DefaultMeteorDamage = 10;
+    public const double DefaultMeteorSpeed = 120;
+    public const double DefaultMeteorSpawnIntervalSeconds = 15;
+    public const double MinimumMeteorSpawnIntervalSeconds = 0.05;
+    public const int MaximumMeteorStaticCount = 500;
+    public const int MaximumMeteorSpawnsPerTick = 1000;
+    public const double DefaultMeteorFlightRadius = 20;
+
+    public int MeteorSeed { get; init; } = DefaultMeteorSeed;
+    public int MeteorStaticCount { get; init; } = DefaultMeteorStaticCount;
+    public double MeteorRadius { get; init; } = DefaultMeteorRadius;
+    public double MeteorDamage { get; init; } = DefaultMeteorDamage;
+    public double MeteorSpeed { get; init; } = DefaultMeteorSpeed;
+    public double MeteorSpawnIntervalSeconds { get; init; } = DefaultMeteorSpawnIntervalSeconds;
+    public double MeteorFlightRadius { get; init; } = DefaultMeteorFlightRadius;
+
     public double MapWidth { get; init; } = DefaultMapWidth;   // дефолт, не подтверждено
     public double MapHeight { get; init; } = DefaultMapHeight; // дефолт, не подтверждено
 
@@ -145,6 +164,22 @@ public interface IFleetMovementService
 
     /// <summary>Один тик движения: двигает к первой точке пути; доехал до точки — стоит.</summary>
     void Tick(TimeSpan span);
+
+    /// <summary>
+    /// Тик с набором препятствий; штатные и внешние реализации получают актуальный список.
+    /// Default-реализация НЕ игнорирует препятствия молча: при непустом списке она бросает
+    /// NotSupportedException, иначе внешняя реализация незаметно водила бы корабли сквозь метеориты.
+    /// </summary>
+    void Tick(TimeSpan span, IReadOnlyList<StaticMeteor>? obstacles)
+    {
+        if (obstacles is { Count: > 0 })
+        {
+            throw new NotSupportedException(
+                "Реализация движения не поддерживает препятствия: переопределите Tick(span, obstacles).");
+        }
+
+        Tick(span);
+    }
 
     ShipPosition PositionOf(MoveKey key);
 

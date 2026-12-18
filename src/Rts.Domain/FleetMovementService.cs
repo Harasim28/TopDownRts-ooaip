@@ -53,16 +53,19 @@ public sealed class FleetMovementService : IFleetMovementService
         public required string ShipClass;
         public ShipPosition Position;
         public double Fuel;
+        public ShipPosition? BlockedAt;
         public double ClassMultiplier;
         public Queue<Waypoint> Path = new();
     }
 
     private readonly MovementConfig _config;
     private readonly Dictionary<MoveKey, Unit> _units = new();
+    private IReadOnlyList<StaticMeteor> _obstacles = Array.Empty<StaticMeteor>();
 
-    public FleetMovementService(MovementConfig? config = null)
+    public FleetMovementService(MovementConfig? config = null, IReadOnlyList<StaticMeteor>? obstacles = null)
     {
         _config = config ?? MovementConfig.Default();
+        _obstacles = obstacles ?? Array.Empty<StaticMeteor>();
         ValidateConfig(_config);
     }
 
@@ -134,8 +137,15 @@ public sealed class FleetMovementService : IFleetMovementService
         unit.Path = new Queue<Waypoint>(path);
     }
 
-    public void Tick(TimeSpan span)
+    public void Tick(TimeSpan span) => Tick(span, null);
+
+    public void Tick(TimeSpan span, IReadOnlyList<StaticMeteor>? obstacles)
     {
+        if (obstacles is not null)
+        {
+            _obstacles = obstacles;
+        }
+
         if (span < TimeSpan.Zero)
         {
             throw new ArgumentOutOfRangeException(nameof(span), span, "Тик не может быть отрицательным");
@@ -185,6 +195,12 @@ public sealed class FleetMovementService : IFleetMovementService
                         * unit.ClassMultiplier
                         * (boost ? _config.AfterburnerSpeedMultiplier : 1.0);
             var distance = unit.Position.DistanceTo(waypoint.Point);
+            var obstacleDistance = DistanceToFirstObstacle(unit.Position, waypoint.Point);
+            if (obstacleDistance < distance)
+            {
+                distance = obstacleDistance;
+                unit.BlockedAt = unit.Position.StepToward(waypoint.Point, distance);
+            }
             var availableTravelTime = boost
                 ? Math.Min(remaining, unit.Fuel / _config.AfterburnerFuelPerSecond)
                 : remaining;
@@ -210,7 +226,14 @@ public sealed class FleetMovementService : IFleetMovementService
                 }
             }
 
-            if (unit.Position == waypoint.Point)
+            if (unit.BlockedAt is { } blocked && unit.Position.DistanceTo(blocked) < 1e-5)
+            {
+                unit.Path.Clear(); // уткнулся в препятствие: маршрут прекращается, без повторного while
+                unit.BlockedAt = null;
+                plainTime += remaining;
+                remaining = 0;
+            }
+            else if (unit.Position == waypoint.Point)
             {
                 unit.Path.Dequeue(); // доехали до точки — снимаем её (дальше стоит)
             }
@@ -227,6 +250,28 @@ public sealed class FleetMovementService : IFleetMovementService
         }
 
         // boostedTime/plainTime намеренно не сохраняются: состояние корабля — позиция и бак
+    }
+
+
+    private double DistanceToFirstObstacle(ShipPosition start, ShipPosition target)
+    {
+        var delta = target - start;
+        var length = delta.Length();
+        if (length <= 0) return double.PositiveInfinity;
+        var direction = delta.Scaled(1 / length);
+        var nearest = double.PositiveInfinity;
+        foreach (var obstacle in _obstacles)
+        {
+            var relative = obstacle.Position - start;
+            var projection = relative.X * direction.X + relative.Y * direction.Y;
+            if (projection <= 0) continue;
+            var perpendicularSquared = relative.X * relative.X + relative.Y * relative.Y - projection * projection;
+            var radiusSquared = obstacle.Radius * obstacle.Radius;
+            if (perpendicularSquared > radiusSquared) continue;
+            var hit = projection - Math.Sqrt(Math.Max(0, radiusSquared - perpendicularSquared));
+            if (hit >= 0 && hit <= length && hit < nearest) nearest = hit;
+        }
+        return nearest;
     }
 
     private Unit Require(MoveKey key) =>

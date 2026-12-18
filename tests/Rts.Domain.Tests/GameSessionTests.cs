@@ -27,6 +27,120 @@ public class GameSessionTests
         Assert.Throws<ArgumentOutOfRangeException>(() => new FleetMovementService(config));
     }
 
+    [Fact]
+    public void Генерация_метеоритов_воспроизводима_и_не_пересекает_базы_и_стартовые_позиции()
+    {
+        var config = new MovementConfig { MeteorSeed = 823, MeteorStaticCount = 30 };
+        var starts = new[] { new ShipPosition(370, 1000), new ShipPosition(430, 1000) };
+        var first = MeteorField.Generate(config, starts);
+        var second = MeteorField.Generate(config, starts);
+        Assert.Equal(first, second);
+        Assert.True(first.Count <= config.MeteorStaticCount);
+        foreach (var meteor in first)
+        {
+            Assert.All(config.BasePoints.Values, point => Assert.True(meteor.Position.DistanceTo(point) > config.BaseZoneRadius + meteor.Radius));
+            Assert.All(starts, point => Assert.True(meteor.Position.DistanceTo(point) > meteor.Radius * 2));
+        }
+    }
+
+    [Fact]
+    public void Метеоритное_поле_ограничивает_малый_интервал_и_спавн_за_тик()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new MeteorField(new MovementConfig { MeteorSpawnIntervalSeconds = 1e-20 }));
+
+        var field = new MeteorField(new MovementConfig
+        {
+            MeteorSpawnIntervalSeconds = MovementConfig.MinimumMeteorSpawnIntervalSeconds,
+        });
+        field.Tick(TimeSpan.FromSeconds(1000), new Dictionary<MoveKey, (ShipUnit Ship, ShipPosition Position)>());
+
+        Assert.Equal(MovementConfig.MaximumMeteorSpawnsPerTick, field.FlyingMeteors.Count);
+    }
+
+    [Fact]
+    public void Статичные_метеориты_не_накрывают_корабли_со_спредом()
+    {
+        var session = NewSession(movement: new MovementConfig { MeteorStaticCount = 100 });
+        foreach (var player in new[] { P1, P2, P3, P4 }) session.SetFleet(player, Ships(player.Value, "medium", 3));
+        foreach (var player in new[] { P1, P2, P3, P4 }) session.ConfirmFleet(player);
+
+        var state = session.GetState();
+        foreach (var meteor in state.StaticMeteors!)
+        foreach (var ship in state.Ships)
+            Assert.True(meteor.Position.DistanceTo(ship.Position) > meteor.Radius,
+                $"Метеорит в {meteor.Position} накрывает корабль {ship.Ship} в {ship.Position}");
+    }
+
+    [Fact]
+    public void Движение_останавливается_на_границе_статичного_метеорита()
+    {
+        var obstacle = new StaticMeteor(new ShipPosition(50, 0), 10, StaticMeteorType.Rocky);
+        var movement = new FleetMovementService(new MovementConfig { BaseSpeedUnitsPerSecond = 100, FuelRegenPerSecond = 0 }, [obstacle]);
+        var key = new MoveKey(P1, new ShipId("meteor-block"));
+        movement.RegisterShip(key, "medium", ShipPosition.Zero);
+        movement.SetPath(key, [new Waypoint(new ShipPosition(100, 0))]);
+        movement.Tick(TimeSpan.FromSeconds(2));
+        Assert.InRange(movement.PositionOf(key).X, 39.999, 40.001);
+        Assert.False(movement.IsMoving(key));
+    }
+
+    [Fact]
+    public void Пролетающий_метеорит_наносит_урон_один_раз_и_удаляется_за_краем()
+    {
+        var config = new MovementConfig { MapWidth = 100, MapHeight = 100, MeteorStaticCount = 0, MeteorSpeed = 20, MeteorSpawnIntervalSeconds = 1, MeteorFlightRadius = 1 };
+        var field = new MeteorField(config);
+        var ship = Ship("meteor-damage", "medium");
+        var key = new MoveKey(P1, ship.Id);
+        field.AddFlying(new FlyingMeteor(1, new ShipPosition(10, 50), 3, new ShipPosition(20, 0), 7));
+        var ships = new Dictionary<MoveKey, (ShipUnit Ship, ShipPosition Position)> { [key] = (ship, new ShipPosition(20, 50)) };
+        field.Tick(TimeSpan.FromSeconds(1), ships);
+        Assert.Equal(ship.MaxHull - 7, ship.Hull);
+        field.Tick(TimeSpan.FromSeconds(1), ships);
+        Assert.Equal(ship.MaxHull - 7, ship.Hull);
+        for (var i = 0; i < 10; i++) field.Tick(TimeSpan.FromSeconds(1), new Dictionary<MoveKey, (ShipUnit, ShipPosition)>());
+        Assert.DoesNotContain(field.FlyingMeteors, meteor => meteor.Id == 1);
+    }
+
+    [Fact]
+    public void Метеориты_отображаются_в_состоянии_сессии()
+    {
+        var session = NewSession(movement: new MovementConfig { MeteorStaticCount = 2, MeteorSpawnIntervalSeconds = 1, MeteorSpeed = 1 });
+        Assert.Equal(2, session.GetState().StaticMeteors!.Count);
+        foreach (var player in new[] { P1, P2, P3, P4 }) session.SetFleet(player, Ships(player.Value, "medium", 1));
+        foreach (var player in new[] { P1, P2, P3, P4 }) session.ConfirmFleet(player);
+        session.Tick(TimeSpan.FromSeconds(1));
+        Assert.NotEmpty(session.GetState().FlyingMeteors!);
+    }
+
+    [Fact]
+    public void Подменённая_реализация_движения_получает_препятствия_в_контракте()
+    {
+        var movement = new ObstacleRecordingMovement();
+        var session = NewSession(new HostRuleSet(), new MovementConfig { MeteorStaticCount = 10 }, movement);
+        foreach (var player in new[] { P1, P2, P3, P4 }) session.SetFleet(player, Ships(player.Value, "medium", 1));
+        session.ConfirmFleet(P1);
+        session.ConfirmFleet(P2);
+        session.ConfirmFleet(P3);
+        session.ConfirmFleet(P4);
+        session.Tick(TimeSpan.FromSeconds(1));
+        Assert.NotNull(movement.Obstacles);
+        Assert.NotEmpty(movement.Obstacles);
+    }
+
+    [Fact]
+    public void Реализация_движения_без_поддержки_препятствий_не_двигает_молча()
+    {
+        // Default-реализация Tick(span, obstacles) бросает исключение: иначе внешняя
+        // реализация незаметно водила бы корабли сквозь статичные метеориты.
+        var movement = new LegacyMovement();
+        var session = NewSession(new HostRuleSet(), new MovementConfig { MeteorStaticCount = 10 }, movement);
+        foreach (var player in new[] { P1, P2, P3, P4 }) session.SetFleet(player, Ships(player.Value, "medium", 1));
+        foreach (var player in new[] { P1, P2, P3, P4 }) session.ConfirmFleet(player);
+
+        var error = Assert.Throws<NotSupportedException>(() => session.Tick(TimeSpan.FromSeconds(1)));
+        Assert.Contains("препятствия", error.Message);
+    }
+
     // ---- Карта и движение (кадр 4a): через карты/движение домена, числа — из MovementConfig ----
 
     [Fact]
@@ -195,14 +309,14 @@ public class GameSessionTests
 
     // ---- Полный игровой ход 2v2 (кадры 1 + 3 + 4 + 5): через IGameSession ----
 
-    private static GameSessionService NewSession(HostRuleSet? rules = null, MovementConfig? movement = null)
+    private static GameSessionService NewSession(HostRuleSet? rules = null, MovementConfig? movement = null, IFleetMovementService? movementService = null)
     {
         var rooms = new RoomService();
         var created = rooms.CreateRoom(P1);
         rooms.Join(created.Room.Id, P2);
         rooms.Join(created.Room.Id, P3);
         rooms.Join(created.Room.Id, P4);
-        return GameSessionService.StartFromRoom(rooms, created.Room.Id, rules ?? HostRuleSet.Default(), movement: movement);
+        return GameSessionService.StartFromRoom(rooms, created.Room.Id, rules ?? HostRuleSet.Default(), movement: movement, movementService: movementService);
     }
 
     private static ShipUnit[] Ships(string prefix, string @class, int count) =>
@@ -214,6 +328,37 @@ public class GameSessionTests
             ? known
             : TestBalance.Balance.UnknownClassProfile;
         return new ShipUnit(new ShipId(id), @class, profile.Hull, profile.Shield);
+    }
+
+    private sealed class ObstacleRecordingMovement : IFleetMovementService
+    {
+        private readonly FleetMovementService _inner = new();
+        public IReadOnlyList<StaticMeteor>? Obstacles { get; private set; }
+        public void RegisterShip(MoveKey key, string shipClass, ShipPosition at) => _inner.RegisterShip(key, shipClass, at);
+        public void SetPath(MoveKey key, IReadOnlyList<Waypoint> path) => _inner.SetPath(key, path);
+        public void Tick(TimeSpan span) => _inner.Tick(span);
+        public void Tick(TimeSpan span, IReadOnlyList<StaticMeteor>? obstacles)
+        {
+            Obstacles = obstacles;
+            _inner.Tick(span, obstacles);
+        }
+        public ShipPosition PositionOf(MoveKey key) => _inner.PositionOf(key);
+        public double FuelOf(MoveKey key) => _inner.FuelOf(key);
+        public void AddFuel(MoveKey key, double amount) => _inner.AddFuel(key, amount);
+        public bool IsMoving(MoveKey key) => _inner.IsMoving(key);
+    }
+
+    /// <summary>Внешняя реализация, которая знает только старый Tick(span) — проверка безопасного поведения.</summary>
+    private sealed class LegacyMovement : IFleetMovementService
+    {
+        private readonly FleetMovementService _inner = new();
+        public void RegisterShip(MoveKey key, string shipClass, ShipPosition at) => _inner.RegisterShip(key, shipClass, at);
+        public void SetPath(MoveKey key, IReadOnlyList<Waypoint> path) => _inner.SetPath(key, path);
+        public void Tick(TimeSpan span) => _inner.Tick(span);
+        public ShipPosition PositionOf(MoveKey key) => _inner.PositionOf(key);
+        public double FuelOf(MoveKey key) => _inner.FuelOf(key);
+        public void AddFuel(MoveKey key, double amount) => _inner.AddFuel(key, amount);
+        public bool IsMoving(MoveKey key) => _inner.IsMoving(key);
     }
 
     private static void TickSeconds(GameSessionService session, int ticks, double seconds = 1)

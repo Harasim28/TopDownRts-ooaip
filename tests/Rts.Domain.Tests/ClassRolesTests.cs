@@ -295,6 +295,7 @@ public class ClassRolesTests
         public void RegisterShip(MoveKey key, string shipClass, ShipPosition at) => _inner.RegisterShip(key, shipClass, at);
         public void SetPath(MoveKey key, IReadOnlyList<Waypoint> path) => _inner.SetPath(key, path);
         public void Tick(TimeSpan span) => _inner.Tick(span);
+        public void Tick(TimeSpan span, IReadOnlyList<StaticMeteor>? obstacles) => _inner.Tick(span, obstacles);
         public ShipPosition PositionOf(MoveKey key) => _inner.PositionOf(key);
         public double FuelOf(MoveKey key) => _inner.FuelOf(key);
         public bool IsMoving(MoveKey key) => _inner.IsMoving(key);

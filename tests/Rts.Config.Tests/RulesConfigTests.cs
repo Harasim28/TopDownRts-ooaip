@@ -167,6 +167,15 @@ public class RulesConfigTests
     }
 
     /// <summary>Валидация JSON: переполнение double (1e400) отклоняется с путём поля.</summary>
+    [Theory]
+    [InlineData("""{ "movement": { "meteorStaticCount": 501 } }""", "movement.meteorStaticCount")]
+    [InlineData("""{ "movement": { "meteorSpawnIntervalSeconds": 1e-20 } }""", "movement.meteorSpawnIntervalSeconds")]
+    public void Ограничения_метеоритов_проверяются_с_путём(string json, string path)
+    {
+        var exception = Assert.Throws<RulesConfigException>(() => RulesConfig.Parse(json));
+        Assert.Contains(path, exception.Message);
+    }
+
     [Fact]
     public void Число_1e400_в_mapWidth_отклоняется_с_путём()
     {
@@ -238,6 +247,24 @@ public class RulesConfigTests
     }
 
     // --- ошибки файла ---
+
+    [Theory]
+    [InlineData("meteorStaticCount", "-1")]
+    [InlineData("meteorStaticCount", "501")]
+    [InlineData("meteorSpawnIntervalSeconds", "1e-20")]
+    [InlineData("meteorRadius", "-1")]
+    [InlineData("meteorRadius", "1e400")]
+    [InlineData("meteorDamage", "-1")]
+    [InlineData("meteorDamage", "1e400")]
+    [InlineData("meteorSpeed", "-1")]
+    [InlineData("meteorSpeed", "0")]
+    [InlineData("meteorSpawnIntervalSeconds", "0")]
+    [InlineData("meteorFlightRadius", "-1")]
+    public void Неверные_правила_метеоритов_отклоняются(string property, string value)
+    {
+        var ex = Assert.Throws<RulesConfigException>(() => RulesConfig.Parse($"{{ \"movement\": {{ \"{property}\": {value} }} }}"));
+        Assert.Contains(property, ex.Message);
+    }
 
     [Fact]
     public void Отсутствующий_файл_даёт_RulesConfigException_а_не_FileNotFoundException()

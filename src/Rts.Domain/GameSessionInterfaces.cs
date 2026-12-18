@@ -35,7 +35,11 @@ public record GameSessionState(
     double ScoreTeamA,
     double ScoreTeamB,
     double HoldAllSecondsTeamA,
-    double HoldAllSecondsTeamB);
+    double HoldAllSecondsTeamB)
+{
+    public IReadOnlyList<StaticMeteor>? StaticMeteors { get; init; }
+    public IReadOnlyList<MeteorState>? FlyingMeteors { get; init; }
+}
 
 /// <summary>
 /// Числа интеграции полного хода (не режимные, не балансные): триггер боя по дальности и рассадка
